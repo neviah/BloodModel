@@ -159,7 +159,7 @@ priv fn bind_piece(r: Armature, p: Part, rules: Vec<BindSpec>) -> Option<Vec<Inf
     for rule in rules {
         let found = false
         for label in rule.parts {
-            if label == "*" || p.name == label || p.name.starts_with("$label ") { found = true }
+            if label == "*" || label == "=${p.name}" || p.name == label || p.name.starts_with("$label ") { found = true }
         }
         if !found { continue }
         let ids: Vec<u64> = []
@@ -202,12 +202,7 @@ priv fn attach(mut rig: Armature, a: u64, b: u64, stiffness: f32) -> bool {
     true
 }
 
-priv fn armature(s: Scene, file: str, ground: f32) -> Option<Armature> needs { std.sys.Stdio } {
-    let parsed = try std.json.decode<RigSpec>(file)
-    let .Ok(spec) = parsed else {
-        std.sys.Stdio.eprintln("Cannot parse rig. Check the fields against designs/lumi.rig.json.")
-        return .None
-    }
+priv fn armature(s: Scene, spec: RigSpec, ground: f32) -> Option<Armature> needs { std.sys.Stdio } {
     if spec.joints.is_empty() || spec.joints.len() > 192 || spec.clips.len() > 16 ||
         spec.links.len() > 1024 || spec.colliders.len() > 64 { return .None }
     let r = Armature { scale: s.scale, height: s.height * s.scale }

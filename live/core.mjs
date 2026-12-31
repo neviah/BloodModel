@@ -17,7 +17,28 @@ function transform(out,t){
   out[8]=s*d*(x*z+y*w);out[9]=s*d*(y*z-x*w);out[10]=s*(1-d*(x*x+y*y));out[11]=0;
   out[12]=t[0];out[13]=t[1];out[14]=t[2];out[15]=1;
 }
-function parseModel(bytes){
+// Cloth edges form a sparse graph. Each closed 3-cycle involving a
+// cloth control is a candidate collision face. Limb capsules use metres.
+export function contacts(meta,bones){
+  const neighbors=bones.map(()=>new Set()),triangles=[],capsules=[];
+  for(const [i,j] of meta.links){
+    neighbors[i].add(j);neighbors[j].add(i);
+  }
+  for(let i=0;i<bones.length;i++) for(const j of neighbors[i]) if(j>i){
+    for(const k of neighbors[j]) if(k>j&&neighbors[i].has(k)&&triangles.length<512){
+      const kinds=[i,j,k].map(u=>bones[u].kind);
+      if(kinds.includes(2)&&!kinds.includes(1)) triangles.push([i,j,k]);
+    }
+  }
+  for(const side of ['.L','.R']){
+    for(const [a,b,r] of [['Thigh','Shin',.027],['Shin','Foot',.023],['UpperArm','Forearm',.028],['Forearm','Hand',.023]]){
+      const i=bones.findIndex(x=>x.name===a+side),j=bones.findIndex(x=>x.name===b+side);
+      if(i>=0&&j>=0) capsules.push([i,j,r*meta.height]);
+    }
+  }
+  return {triangles,capsules};
+}
+export function parseModel(bytes){
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const size=view.getUint32(12,true);
   const g=JSON.parse(new TextDecoder().decode(bytes.subarray(20,20+size)));
@@ -63,11 +84,19 @@ export function createLive(bytes,moduleBytes){
   const wasm=new WebAssembly.Instance(new WebAssembly.Module(moduleBytes)).exports;
   wasm.__wasm_call_ctors?.();
   const n=bones.length,edges=meta.links.length,balls=meta.balls.length;
-  const length=n*12+4*(edges+balls),size=144,eyeBytes=size*size*4;
+  const {triangles,capsules}=contacts(meta,bones);
+  const extra=n*12+4*(edges+balls);
+  const extended=!!wasm.bm_toon;
+  const length=extra+(extended?2+(triangles.length+capsules.length)*3:0),size=144,eyeBytes=size*size*4;
   const ptr=wasm.blood_alloc(length*4,16)>>>0, pixels=wasm.blood_alloc(eyeBytes,16)>>>0;
   if(!ptr||!pixels) throw Error('Blood memory allocation failed.');
   const a=new Float32Array(wasm.memory.buffer,ptr,length);
   const rgba=new Uint8Array(wasm.memory.buffer,pixels,eyeBytes);
+  if(extended){
+    a.set([triangles.length,capsules.length,...triangles.flat(),...capsules.flat()],extra);
+    if(!wasm.bm_toon(pixels,3072)) throw Error('Missing material ramps');
+  }
+  const ramps=extended?rgba.slice(0,3072):null;
   const palette=new Float32Array(n*16);
   const skin=bones.map((_,i)=>palette.subarray(i*16,i*16+16));
   for(const [i,b] of bones.entries()){
@@ -76,7 +105,7 @@ export function createLive(bytes,moduleBytes){
     a[12*i+11]=b.inverse[12]/meta.height*3+b.inverse[13]/meta.height;
   }
   for(const [i,edge] of meta.links.entries()) a.set(edge,n*12+4*i);
-  const options={live:true,eyes:true,play:true,wind:1.6,stiffness:1,speed:1};
+  const options={toon:extended,live:true,eyes:true,play:true,wind:1.6,stiffness:1,speed:1};
   let clip=clips[0],time=0,clock=0,accumulator=0,fade=0,burst=0,wasLive=true;
   function pose(){
     for(const b of bones) b.pose.set(b.rest);
@@ -120,10 +149,14 @@ export function createLive(bytes,moduleBytes){
     for(let i=0;i<n;i++) product(skin[i],bones[i].world,bones[i].inverse);
     wasLive=options.live;
   }
-  function advance(elapsed){
+  function advance(elapsed,speechTime){
     if(wasLive!==options.live) step(true);
     // Bound catch-up after suspension. A paused character still feels wind.
     accumulator+=Math.max(0,Math.min(.1,elapsed));
+    if(Number.isFinite(speechTime)&&options.play){
+      const start=speechTime-accumulator*options.speed;
+      time=((start%clip.seconds)+clip.seconds)%clip.seconds;
+    }
     let steps=0;
     while(accumulator+1e-10>=1/120){
       accumulator-=1/120;
@@ -149,6 +182,6 @@ export function createLive(bytes,moduleBytes){
     step(true);
   }
   reset();
-  return {meta,bones,meshes,clips,atlas,palette,skin,options,advance,choose,reset,eye,size,
+  return {meta,bones,meshes,clips,atlas,triangles,capsules,ramps,palette,skin,options,advance,choose,reset,eye,size,
     gust:(strength=16)=>{burst=strength},get clip(){return clip},get phase(){return time/clip.seconds}};
 }

@@ -8,6 +8,14 @@
 
 [Original drawing](references/lumi.png) · [Download Lumi](examples/lumi-studio.glb) · [Textured GLB](examples/lumi-baked.glb) · [Editable design](designs/lumi-studio.mjs)
 
+## New in v0.4.0
+
+The [advanced guide](ADVANCED.md) covers the new character detail pass, automatic rigging from named mesh parts, speech timing, toon materials, garment contacts, color refinement and live physics bridges for Blender, Godot .NET and Unity. Open `examples/lumi-plus.live.html` from the Windows release to try the new features.
+
+```powershell
+.\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Detail -Speech designs\dialogue.json -Refine -Engines -Live -Name lumi-plus
+```
+
 ## Start with a picture
 
 1. Extract the Windows ZIP into its own folder. Open it in a coding agent that can see pictures, write files and run terminal commands.
@@ -95,6 +103,10 @@ Use a front view, a profile facing the **left edge of its picture** and an optio
 | `-Measure` | Per-view intersection over union (IoU) and error maps. Teal marks missing coverage, orange marks excess. |
 | `-Fit` | Tries bounded deformations on a shared mesh. With extra views or texture baking it checks every proposal across all cameras. A step must improve the mean, and no view may fall more than 0.2 percentage points below its starting score. |
 | `-Live` | Package a rigged GLB and the Blood WebAssembly module into a standalone `.live.html` viewer. |
+| `-AutoRig` | Infer a starter humanoid rig from separate, named meshes and save the editable rig JSON. |
+| `-Detail`, `-Speech` | Sculpt the head and garment, add controls to existing digits and facial layers, and optionally load a dialogue track. |
+| `-Refine` | Fit the silhouette and compare flat-color renders against the reference to correct visible materials. |
+| `-Engines` | Write a physics sidecar for native integrations. |
 | `-Rig` | Adds a skeleton, skin weights and optional motion clips from an editable JSON file. Omit for a static export. |
 | `-Texture` | Bakes visible reference detail into an embedded PNG atlas. Surface direction, occlusion and color checks limit incorrect projections. Unseen triangles use the authored material color. |
 | `-Mask`, `-SideMask`, `-BackMask` | Source-sized white-on-black or transparent masks for each camera. |

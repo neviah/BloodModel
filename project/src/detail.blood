@@ -1,0 +1,138 @@
+namespace bloodmodel
+
+// Measurements in the recipe's picture coordinates, before grounding.
+@derive(Copy)
+priv struct Bounds {
+    lo: math.Vec3
+    hi: math.Vec3
+    center: math.Vec3
+    size: math.Vec3
+}
+
+priv fn picture_bounds(s: Scene, p: Part) -> Bounds {
+    let lo = math.Vec3.splat(1.0e24)
+    let hi = lo.neg()
+    for v in p.points {
+        let q = math.Vec3.new(s.width * 0.5 + v.x / s.scale, s.height - v.y / s.scale, v.z / s.scale)
+        lo = lo.min(q)
+        hi = hi.max(q)
+    }
+    Bounds { lo, hi, center: lo.add(hi).scale(0.5), size: hi.sub(lo) }
+}
+
+priv fn falloff2d(x: f32, y: f32) -> f32 {
+    let q = std.num.max(0.0, 1.0 - x*x - y*y)
+    q*q
+}
+
+// Split every triangle once with a shared midpoint on each edge. This
+// adds room for the nose bridge, cheeks and sockets without opening seams.
+priv fn sculpt_head(mut p: Part) {
+    let n = p.points.len()
+    if n > 18000 || !p.uv.is_empty() { return }
+    let lo = p.points[0]
+    let hi = lo
+    for v in p.points { lo = lo.min(v)
+        hi = hi.max(v) }
+    let center = lo.add(hi).scale(0.5)
+    let span = hi.sub(center).max(math.Vec3.splat(0.000001))
+    let edges = Map.new<u64, u64>()
+    let old = p.indices.clone()
+    p.indices = []
+    for face in 0..(old.len()/3) {
+        let ids = [0u64, 0, 0]
+        for k in 0..3 {
+            let a = old[face*3+k]
+            let b = old[face*3+(k+1)%3]
+            let key = std.num.min(a,b)*n + std.num.max(a,b)
+            if edges.lookup(key) is .Some(j) {
+                ids[k] = j
+            } else {
+                let j = p.points.len()
+                let mid = p.points[a].add(p.points[b]).scale(0.5)
+                p.points.push(mid)
+                edges.insert(key, j)
+                ids[k] = j
+            }
+        }
+        for k in 0..3 { p.tri(old[face*3+k], ids[k], ids[(k+2)%3]) }
+        p.tri(ids[0], ids[1], ids[2])
+    }
+    for v in mut p.points {
+        let x = (v.x-center.x)/span.x
+        let y = (v.y-center.y)/span.y
+        let z = (v.z-center.z)/span.z
+        let nose = 0.048*falloff2d(x/0.14,(y+0.43)/0.19) + 0.016*falloff2d(x/0.12,(y+0.25)/0.31)
+        let cheeks = 0.021*falloff2d((x.abs()-0.47)/0.24,(y+0.48)/0.18)
+        let socket = 0.024*falloff2d((x.abs()-0.4)/0.28,(y+0.23)/0.26)
+        v.z += span.z*smooth_unit(z)*(nose+cheeks-socket)
+        v.x -= span.x*x*0.065*smooth_unit((-y-0.42)*1.9)
+    }
+}
+
+priv fn add_details(mut s: Scene) {
+    let initial = s.parts.len()
+    let mid = s.width*0.5
+    for p in s.parts {
+        if p.name == "Head" { mid = picture_bounds(s,p).center.x }
+    }
+    for i in 0..initial {
+        let b = picture_bounds(s,s.parts[i])
+        let name = s.parts[i].name.clone()
+        if name == "Head" { sculpt_head(mut s.parts[i]) }
+        if name.starts_with("Eye white") {
+            let side: f32 = if b.center.x < mid { -1.0 } else { 1.0 }
+            let label = if side < 0.0 { "R" } else { "L" }
+            let x = b.center.x
+            let y = b.lo.y
+            let z = b.hi.z
+            let w = b.size.x * 0.5
+            let h = b.size.y * 0.5
+            s.sweep("Brow $label", 0x30304b, [
+                knot(x-side*w*0.80,y-h*0.16,z+w*0.13,w*0.024),
+                knot(x-side*w*0.12,y-h*0.27,z-w*0.02,w*0.073),
+                knot(x+side*w*0.51,y-h*0.21,z-w*0.29,w*0.045),
+                knot(x+side*w*0.83,y-h*0.10,z-w*0.55,w*0.012)
+            ])
+            for k in 0..2 {
+                let d = k.to_f32()*0.16
+                s.sweep("Lash accent $label $k", 0x171e39, [
+                    knot(x+side*w*(0.40+d),y+h*(0.14+d*0.50),z-w*(0.34+d*0.56),w*0.055),
+                    knot(x+side*w*(0.58+d),y-h*(0.01-d*0.32),z-w*(0.42+d*0.56),w*0.042),
+                    knot(x+side*w*(0.72+d),y-h*(0.15-d*0.41),z-w*(0.5+d*0.56),w*0.009)
+                ])
+            }
+            s.sweep("Eye lower lid $label", 0x8c454b, [
+                knot(x+side*w*0.83,y+h*1.41,z-w*0.86,w*0.012),
+                knot(x+side*w*0.54,y+h*1.79,z-w*0.51,w*0.036),
+                knot(x+side*w*0.14,y+h*1.96,z-w*0.36,w*0.012)
+            ])
+        }
+        if name == "Smile" {
+            let w = b.size.x*0.46
+            let c = b.center
+            s.oval("Mouth interior",0x572535,c.x,c.y,b.hi.z+0.02*w,w,w*0.54,w*0.10)
+            s.oval("Lip tongue",0xef7780,c.x,c.y+0.28*w,b.hi.z+0.11*w,w*0.61,w*0.18,w*0.035)
+            s.oval("Lip teeth",0xfffaf0,c.x,c.y-0.26*w,b.hi.z+0.11*w,w*0.76,w*0.13,w*0.035)
+            let x = s.point(c.x,c.y,c.z).x
+            let radius = w*s.scale
+            for j in (s.parts.len()-3)..s.parts.len() {
+                for v in mut s.parts[j].points {
+                    let t=(v.x-x)/radius
+                    v.y+=radius*0.24*t*t
+                }
+            }
+        }
+        if name == "Tunic" || name.starts_with("Skirt") || name.starts_with("Robe") {
+            let center = s.point(b.center.x,b.center.y,b.center.z)
+            let scale = s.scale
+            for v in mut s.parts[i].points {
+                let q = v.sub(center)
+                let u = q.x / std.num.max(0.000001,b.size.x*scale*0.5)
+                let t = smooth_unit(0.5-q.y/std.num.max(0.000001,b.size.y*scale))
+                let fold = std.f32.sin(18.0*u+0.65*t)*t*0.034
+                v.z += q.z*fold
+            }
+        }
+    }
+}

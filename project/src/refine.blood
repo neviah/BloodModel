@@ -1,0 +1,108 @@
+namespace bloodmodel
+
+@derive(std.Json)
+pub struct ColorReport {
+    before: Vec<f32>
+    after: Vec<f32>
+    accepted: u64
+}
+
+priv fn channels(c: u32) -> math.Vec3 {
+    math.Vec3.new((c/65536).to_f32(),((c/256)%256).to_f32(),(c%256).to_f32())
+}
+
+priv fn pack_color(v: math.Vec3) -> u32 {
+    let c = v.max(math.Vec3.ZERO).min(math.Vec3.splat(255.0))
+    c.x.round().to_u32()*65536+c.y.round().to_u32()*256+c.z.round().to_u32()
+}
+
+// Render IDs into the depth buffer's color attachment. Only the frontmost
+// part can claim a pixel. A wrong silhouette incurs full RGB error.
+priv fn compare_shot(s: Scene, sh: Shot, mut residual: Vec<math.Vec3>, mut support: Vec<f32>,
+    mut proof: image.Image) -> f32 {
+    let t = s.clone()
+    set_camera(mut t,sh.cam)
+    for i in 0..t.parts.len() { t.parts[i].color=(i+1).to_u32() }
+    let ids: Vec<u32> = Vec.filled(sh.grid.mask.len(),0)
+    let depth = raster_depth(t,sh.grid,mut ids)
+    let w = sh.grid.w-2
+    let h = sh.grid.h-2
+    let total: f64 = 0.0
+    let count: u64 = 0
+    for y in 0..h {
+        let sy = std.num.min(sh.photo.h.to_u64()-1,((y.to_f32()+0.5)*sh.grid.step).to_u64())
+        for x in 0..w {
+            let j = (y+1)*sh.grid.w+x+1
+            let sx = std.num.min(sh.photo.w.to_u64()-1,((x.to_f32()+0.5)*sh.grid.step).to_u64())
+            let sample = swatch(sh.photo,sx,sy)
+            let foreground = sh.grid.mask[j]
+            let rendered = depth[j]> -1.0e25
+            let actual: u32 = 0xfafafa
+            let error: f32 = 0.0
+            if rendered { actual=s.parts[ids[j].to_u64()-1].color }
+            if foreground && rendered {
+                let d = channels(sample).sub(channels(actual))
+                error=(d.x.abs()+d.y.abs()+d.z.abs())/3.0
+                let k = ids[j].to_u64()-1
+                // Cap the influence of misregistration and highlights.
+                residual[k]=residual[k].add(d.min(math.Vec3.splat(22.0)).max(math.Vec3.splat(-22.0)))
+                support[k]+=1.0
+            } else if rendered || foreground { error=255.0 }
+            if rendered || foreground {
+                total+=error.to_f64()
+                count+=1
+            }
+            if proof.w>0 {
+                atlas_pixel(mut proof,x,y,if foreground { sample } else { 0xfafafa })
+                atlas_pixel(mut proof,x+w,y,actual)
+                let intensity=std.num.min(255.0,error*2.0)
+                atlas_pixel(mut proof,x+2*w,y,pack_color(math.Vec3.new(20.0+intensity,28.0+intensity*0.37,52.0)))
+            }
+        }
+    }
+    (total/std.num.max(1,count).to_f64()).to_f32()
+}
+
+priv fn compare_views(s: Scene, shots: Vec<Shot>, mut delta: Vec<math.Vec3>) -> Vec<f32> {
+    let weights = Vec.filled(s.parts.len(),0.0f32)
+    let result: Vec<f32> = []
+    let empty = image.Image { w:0,h:0,pixels:[] }
+    for sh in shots { result.push(compare_shot(s,sh,mut delta,mut weights,mut empty)) }
+    for i in 0..weights.len() { delta[i]=delta[i].scale(1.0/std.num.max(24.0,weights[i])) }
+    move result
+}
+
+priv fn refine_colors(mut s: Scene, shots: Vec<Shot>, stem: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+    let delta = Vec.filled(s.parts.len(),math.Vec3.ZERO)
+    let before = compare_views(s,shots,mut delta)
+    let best = before.clone()
+    let accepted: u64=0
+    for gain in [0.65f32,0.45,0.30,0.16] {
+        let t=s.clone()
+        for i in 0..s.parts.len() {
+            t.parts[i].color=pack_color(channels(s.parts[i].color).add(delta[i].scale(gain)))
+        }
+        let update=Vec.filled(s.parts.len(),math.Vec3.ZERO)
+        let next=compare_views(t,shots,mut update)
+        let ok=mean_score(next)<mean_score(best)-0.001
+        for i in 0..shots.len() { if next[i]>best[i]+0.001 { ok=false } }
+        if ok {
+            s=move t
+            best=move next
+            delta=move update
+            accepted+=1
+        }
+    }
+    for sh in shots {
+        let w=(sh.grid.w-2)*3
+        let h=sh.grid.h-2
+        let proof=image.Image { w:w.to_u32(),h:h.to_u32(),pixels:Vec.filled(w*h*4,255) }
+        let weights=Vec.filled(s.parts.len(),0.0f32)
+        let score=compare_shot(s,sh,mut delta,mut weights,mut proof)
+        std.sys.Fs.write_atomic("${sh.stem}.refine.png",image.png_encode(proof)?)?
+        std.sys.Stdio.write_out("${sh.stem} color error $score / 255\n")?
+    }
+    let log=ColorReport { before:move before,after:move best,accepted }
+    text_file("$stem.refine.json",std.json.encode(log))?
+}

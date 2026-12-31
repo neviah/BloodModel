@@ -1,0 +1,28 @@
+namespace bloodlive
+
+// One row per material class. RGB carries the diffuse ramp and alpha
+// the anisotropic hair band. Angles are evaluated per fragment by the GPU.
+@export("bm_toon")
+pub fn toon(mut out: [u8]) -> u32 {
+    if out.len() != 3072 { return 0 }
+    for row in 0..3 {
+        for k in 0..256 {
+            let x = k.to_f32()/255.0
+            let skin = row == 1
+            let threshold: f32 = if skin { 0.38 } else { 0.47 }
+            let shade = smooth((x - threshold) * (if skin { 13.0 } else { 25.0 }))
+            let deep = 1.0 - smooth((x-0.16)*10.0)
+            let bright = 0.07 * smooth((x-0.83)*13.0)
+            let dark = 1.0 - shade
+            let value = 0.98 - (if skin { 0.14 } else { 0.24 }) * dark - 0.09 * deep + bright
+            let band = smooth((x-0.59)*25.0) * smooth((0.78-x)*28.0)
+            let stripe = smooth((x-0.81)*50.0) * smooth((0.86-x)*50.0)
+            let idx = row*1024 + 4*k
+            out[idx] = std.num.min(255.0, 248.0*value + (if skin { 12.0 } else { 0.0 }) * dark).to_u8()
+            out[idx+1] = std.num.min(255.0, 247.0*value - 5.0*dark).to_u8()
+            out[idx+2] = std.num.min(255.0, 250.0*value + 14.0*dark).to_u8()
+            out[idx+3] = (255.0*(0.57*band+0.31*stripe)).to_u8()
+        }
+    }
+    1
+}

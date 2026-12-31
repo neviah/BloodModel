@@ -7,12 +7,13 @@ layout(location=2) in vec4 joints;
 layout(location=3) in vec4 weights;
 layout(location=4) in vec3 paint;
 layout(location=5) in vec2 uv;
-layout(location=6) in vec3 surface;
+layout(location=6) in vec4 surface;
+uniform vec2 contour;
 uniform highp sampler2D skin;
 uniform vec3 right,up,view,center,scale;
 out vec3 N,color;
 out vec2 st;
-flat out vec3 mat;
+flat out vec4 mat;
 mat4 bone(int index){
   return mat4(texelFetch(skin,ivec2(0,index),0),texelFetch(skin,ivec2(1,index),0),
               texelFetch(skin,ivec2(2,index),0),texelFetch(skin,ivec2(3,index),0));
@@ -25,19 +26,30 @@ void main(){
   vec3 p=(m*vec4(position,1.)).xyz-center;
   gl_Position=vec4(scale*vec3(dot(right,p),dot(up,p),-dot(view,p)),1.);
   N=normalize(transpose(inverse(mat3(m)))*normal);
+  if(contour.x>0.){
+    vec2 screen=vec2(dot(right,N),dot(up,N));
+    gl_Position.xy+=contour*screen/max(length(screen),.001);
+    gl_Position.z+=.001;
+  }
   color=paint;st=uv;mat=surface;
 }`;
 const fragment=`#version 300 es
 precision highp float;
 in vec3 N,color;
 in vec2 st;
-flat in vec3 mat;
+flat in vec4 mat;
+uniform sampler2D ramp;
+uniform bool toon,outline;
 uniform vec3 light,view;
 uniform sampler2D eyeA,eyeB,atlas;
 uniform bool reflective;
 out vec4 pixel;
 void main(){
   if(reflective && mat.x < -1.5) discard;
+  if(outline){
+    if(mat.w>2.5 || mat.x>.5) discard;
+    pixel=vec4(.076,.092,.16,1.);return;
+  }
   if(reflective && mat.x>0.5){
     vec3 iris=mat.x<1.5?texture(eyeA,st).rgb:texture(eyeB,st).rgb;
     pixel=vec4(iris,1.);
@@ -48,10 +60,24 @@ void main(){
   float key=dot(n,light),facing=max(0.,dot(n,view));
   float soft=smoothstep(-.12,.18,key);
   vec3 gain=mix(vec3(.74,.75,.82),vec3(.975,.972,.98),soft)+.10*key;
+  if(toon){
+    float shadow=key;
+    if(mat.w==1.){
+      // Move the cheek terminator and the lip of the brow shadow with the key.
+      shadow-=.19*smoothstep(.24,.68,n.y)*max(0.,light.y);
+      shadow+=.12*(1.-abs(n.y));
+    }
+    gain=texture(ramp,vec2(.5+.5*shadow,(min(mat.w,2.)+.5)/3.)).rgb;
+  }
   float edge=pow(1.-facing,3.);
   float shine=pow(max(0.,dot(n,normalize(light+view))),mix(95.,8.,mat.y));
   float gloss=(1.-mat.y)*(1.-mat.y)*(.66+.33*mat.z);
   vec3 c=base*gain+vec3(.93,.97,1.)*(.04*edge+gloss*shine);
+  if(toon && mat.w==2.){
+    vec3 h=normalize(view+light);
+    float band=texture(ramp,vec2(clamp(.53+.68*(n.y+.13*dot(n,h)-.22*h.y),0.,1.),.84)).a;
+    c+=mix(base,vec3(.85,1.,1.),.72)*(.46*band*smoothstep(0.,.67,dot(n,h)));
+  }
   c+=.11*edge*smoothstep(.05,.82,n.y);
   c=mix(c,vec3(.07,.10,.18),.48*(1.-smoothstep(.0,.14,facing)));
   pixel=vec4(c,1.);
@@ -91,8 +117,8 @@ export async function renderer(canvas,model){
   if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
   const uniform=name=>gl.getUniformLocation(program,name);
-  const uniforms=Object.fromEntries(['right','up','view','center','scale','light','reflective'].map(k=>[k,uniform(k)]));
-  ['skin','eyeA','eyeB','atlas'].forEach((name,i)=>{
+  const uniforms=Object.fromEntries(['right','up','view','center','scale','light','reflective','toon','outline','contour'].map(k=>[k,uniform(k)]));
+  ['skin','eyeA','eyeB','atlas','ramp'].forEach((name,i)=>{
     gl.uniform1i(uniform(name),i);
     gl.activeTexture(gl.TEXTURE0+i);
     const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
@@ -103,9 +129,11 @@ export async function renderer(canvas,model){
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     if(i===0) gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,4,model.bones.length);
     else if(i<3) gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,model.size,model.size);
+    else if(i===4&&model.ramps) gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,3,0,gl.RGBA,gl.UNSIGNED_BYTE,model.ramps);
     else gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(4));
   });
   if(model.atlas){
+    gl.activeTexture(gl.TEXTURE3);
     const im=await createImageBitmap(new Blob([model.atlas],{type:'image/png'}));
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,im);
     im.close();
@@ -130,7 +158,7 @@ export async function renderer(canvas,model){
     return {...irisFrame(m),rgb};
   });
   const sum=f=>meshes.reduce((s,m)=>s+f(m),0);
-  const stride=22,vertices=new Float32Array(sum(m=>m.pos.length/3)*stride);
+  const stride=23,vertices=new Float32Array(sum(m=>m.pos.length/3)*stride);
   const indices=new Uint32Array(sum(m=>m.indices.length));
   let count=0,offset=0,upper=0;
   for(const m of meshes){
@@ -138,6 +166,8 @@ export async function renderer(canvas,model){
     const aux=/^(Eye pupil|Eye glint|Amber iris|Honey light)( [0-9]+)?$/.test(m.name);
     const type=id>=0?id+1:aux&&eyes.length===2?-2:m.uv?-1:0;
     const base=m.pbr.baseColorFactor??[1,1,1,1];
+    const kind=/^(Head$|Cheek|Skin|Nose)/.test(m.name)?1:/hair|fringe|lock|side tail|side layer/i.test(m.name)?2:
+      /^(Eye |Lash|Smile|Lip |Brow|Amber|Honey|Mouth|Tongue inner)/.test(m.name)?3:0;
     const start=count;
     for(let j=0;j<m.pos.length/3;j++,count++){
       const k=count*stride;
@@ -151,7 +181,7 @@ export async function renderer(canvas,model){
       }
       if(id>=0) vertices.set(frames[id].coord(j*3),k+17);
       else if(m.uv){vertices[k+17]=m.uv[2*j];vertices[k+18]=m.uv[2*j+1]}
-      vertices[k+19]=type;vertices[k+20]=m.pbr.roughnessFactor;vertices[k+21]=m.pbr.metallicFactor;
+      vertices[k+19]=type;vertices[k+20]=m.pbr.roughnessFactor;vertices[k+21]=m.pbr.metallicFactor;vertices[k+22]=kind;
     }
     for(const j of m.indices) indices[offset++]=start+j;
   }
@@ -159,7 +189,7 @@ export async function renderer(canvas,model){
     gl.bindBuffer(target,gl.createBuffer());gl.bufferData(target,data,gl.STATIC_DRAW);
   }
   let cursor=0;
-  for(const [i,size] of [3,3,4,4,3,2,3].entries()){
+  for(const [i,size] of [3,3,4,4,3,2,4].entries()){
     gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,size,gl.FLOAT,false,stride*4,cursor*4);cursor+=size;
   }
   gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);
@@ -193,6 +223,17 @@ export async function renderer(canvas,model){
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,model.size,model.size,gl.RGBA,gl.UNSIGNED_BYTE,data);
     }
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.uniform1i(uniforms.toon,+model.options.toon);
+    if(model.options.toon){
+      const px=1.28*dpr*Math.min(1.5,Math.sqrt(zoom));
+      gl.uniform1i(uniforms.outline,1);
+      gl.uniform2f(uniforms.contour,2*px/width,2*px/height);
+      gl.cullFace(gl.FRONT);
+      gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0);
+      gl.cullFace(gl.BACK);
+    }
+    gl.uniform1i(uniforms.outline,0);
+    gl.uniform2f(uniforms.contour,0,0);
     gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0);
     return .5+upper*.51*v*zoom/span;
   }

@@ -48,7 +48,25 @@ pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time
     let start = count * 12
     let tail = start + links.to_u64() * 4
     if count == 0 || count > 192 || links > 1216 || balls > 64 || height <= 0.0 ||
-        a.len() != tail + balls.to_u64() * 4 { return 0 }
+        a.len() < tail + balls.to_u64() * 4 { return 0 }
+    // Optional extension after spheres: triangle and capsule counts, then
+    // triples of particle indices and (bone, bone, radius) triples.
+    let ext = tail + balls.to_u64() * 4
+    let triangles: u64 = 0
+    let capsules: u64 = 0
+    if a.len() != ext {
+        if a.len() < ext + 2 || !(a[ext] >= 0.0 && a[ext] <= 512.0 &&
+            a[ext+1] >= 0.0 && a[ext+1] <= 64.0) { return 0 }
+        triangles = a[ext].to_u64()
+        capsules = a[ext+1].to_u64()
+        if a.len() != ext + 2 + (triangles + capsules)*3 { return 0 }
+        for j in 0..(triangles + capsules) {
+            for k in 0..(if j < triangles { 3u64 } else { 2u64 }) {
+                let id = a[ext+2+j*3+k]
+                if !(id >= 0.0 && id < count.to_f32()) { return 0 }
+            }
+        }
+    }
     for id in 0..count {
         let i = id * 12
         if a[i] == 0.0 || reset != 0 {
@@ -84,6 +102,15 @@ pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time
             let k = a[j + 3]
             project(mut a, x, y, rest, k, false)
         }
+        if pass == 3 || pass == 7 || pass == 11 {
+            for t in 0..triangles {
+                let j = ext + 2 + 3*t
+                let x = a[j].to_u64()*12
+                let y = a[j+1].to_u64()*12
+                let z = a[j+2].to_u64()*12
+                cloth_contact(mut a, count, x, y, z)
+            }
+        }
         for id in 0..count {
             let i = id * 12
             if a[i] == 0.0 { continue }
@@ -94,6 +121,13 @@ pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time
                     let gap = a[i + 10] + a[j + 10]
                     project(mut a, i, j, gap, 0.84, true)
                 }
+            }
+            for c in 0..capsules {
+                let j = ext + 2 + (triangles + c)*3
+                let x = a[j].to_u64()*12
+                let y = a[j+1].to_u64()*12
+                let radius = a[j+2]
+                capsule_contact(mut a, i, x, y, radius)
             }
             for ball in 0..balls.to_u64() { collide(mut a, i, tail + 4 * ball) }
         }

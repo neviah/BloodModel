@@ -3,6 +3,12 @@ param(
     [Parameter(Position=1)][ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]*$')][string] $Design = 'auto',
     [string] $Recipe,
     [string] $Rig,
+    [switch] $AutoRig,
+    [switch] $Detail,
+    [switch] $Refine,
+    [string] $Speech,
+    [switch] $Engines,
+    [switch] $BuildNative,
     [switch] $Live,
     [switch] $BuildLive,
     [switch] $SetupLive,
@@ -24,10 +30,16 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$advanced = $Side -or $Back -or $Texture
+if ($AutoRig -and $Rig) {throw 'Use either -AutoRig or -Rig.'}
+if ($AutoRig) { $Rig='auto' }
+if ($Speech) { $Detail=$true }
+if (($Detail -or $Engines) -and !$Rig) {throw 'Use -Rig or -AutoRig to supply a skeleton.'}
+if ($Refine -and $Measure) { throw '-Refine includes fitting. Use -Measure separately.' }
+if ($Refine) { $Fit=$true }
+$advanced = $Side -or $Back -or $Texture -or $Refine
 if ($Live -and (!$Image -or !$Rig)) { throw 'Use -Live with an image, a separate-part design and -Rig.' }
 if ($Live -and !(Get-Command node -ErrorAction SilentlyContinue)) { throw 'Install Node.js 24 to package a live viewer.' }
-if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose -and !$BuildLive -and !$SetupLive) {
+if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose -and !$BuildLive -and !$SetupLive -and !$BuildNative) {
     Write-Host 'Drop a PNG, JPEG or WebP on bloodmodel.cmd, or run'
     Write-Host '  .\bloodmodel.cmd references\lumi.png'
     Write-Host '  .\bloodmodel.cmd references\lumi.png lumi'
@@ -36,6 +48,8 @@ if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose -and !$BuildL
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json -Fit'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Fit -Texture'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Live -Name dance'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -AutoRig -Detail -Refine -Engines -Live -Name auto'
+    Write-Host '  .\bloodmodel.cmd -BuildNative   (compile Blood DLL for engine adapters)'
     Write-Host '  .\bloodmodel.cmd -SetupPose   (optional, requires Node.js 24)'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Pose'
     Write-Host '  .\bloodmodel.cmd -Setup     (first source build)'
@@ -86,12 +100,23 @@ if ($Image) {
         if (!$Name) { $Name = "$($file.BaseName)-$Design" }
         $model = $Design
     }
+    if ($Refine) { $options += '--refine' }
+    if ($Detail) { $options += '--detail' }
+    if ($Speech) {
+        $cues=Get-Item -LiteralPath $Speech
+        $options += '--speech',$cues.FullName
+        $inputs += $cues.FullName
+    }
     if ($Rig) {
         if ($Study -or $Pose -or $model -eq 'auto') { throw 'Use -Rig with a separate-part recipe or compiled design.' }
+        if ($Rig -eq 'auto') {
+            $options += '--rig','auto'
+        } else {
         $binding = Get-Item -LiteralPath $Rig
         if ($binding.PSIsContainer -or $binding.Extension -ne '.json') { throw 'Expected a .json rig.' }
         $options += '--rig',$binding.FullName
         $inputs += $binding.FullName
+        }
         if (!$named) { $Name += '-rigged' }
     }
     if (!$named -and ($Study -or $Pose)) { $Name = $file.BaseName }
@@ -140,6 +165,16 @@ if ($Setup -or $Build -or $Test) {
         }
     } finally { Pop-Location }
 }
+if ($BuildNative) {
+    . "$PSScriptRoot\toolchain.ps1"
+    Enable-LocalCompilers
+    $env:BLOOD_DB="$env:BLOOD_DB-live"
+    Push-Location -LiteralPath .\live
+    try {
+        & blood.exe build --opt 1 --emit cdylib --emit-header "$root\bin\bloodlive.h" -o "$root\bin\bloodlive.dll"
+        if ($LASTEXITCODE) { throw 'Blood native library build failed' }
+    } finally { Pop-Location }
+}
 if ($BuildLive -or $SetupLive) {
     . "$PSScriptRoot\toolchain.ps1"
     Enable-LocalCompilers
@@ -159,7 +194,7 @@ if ($Image) {
     if (!(Test-Path -LiteralPath $program)) { throw 'Run .\bloodmodel.cmd -Setup once to compile the generator.' }
     $stem = "generated\$Name"
     foreach ($suffix in '','.side','.back') {
-        foreach ($ext in 'png','glb','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','pose.json','pose.png','live.html') {
+        foreach ($ext in 'png','glb','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
             if ("$root\$stem$suffix.$ext" -in $inputs) { throw 'Choose a different -Name to protect the input.' }
         }
     }
@@ -169,6 +204,10 @@ if ($Image) {
     }
     & $program $file.FullName $model $stem @options
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($Engines) {
+        & node "$PSScriptRoot\engine.mjs" "$stem.glb"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
     if ($Live) {
         & node "$PSScriptRoot\live.mjs" "$stem.glb"
         if ($LASTEXITCODE) { exit $LASTEXITCODE }

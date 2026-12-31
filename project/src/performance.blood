@@ -1,0 +1,61 @@
+namespace bloodmodel
+
+// Speech frames contain normalized time, opening, width, smile, brow lift,
+// rounding and teeth visibility. Interpolate articulators independently.
+priv fn articulation(clip: ClipSpec, phase: f32) -> [f32;6] {
+    let values = [0.0f32,0.5,0.5,0.5,0.0,0.5]
+    if clip.style=="speech" {
+        let keys = clip.tracks[0].frames
+        for i in 1..keys.len() {
+            let a=keys[i-1]
+            let b=keys[i]
+            if phase>b[0] { continue }
+            let u=smooth_unit((phase-a[0])/(b[0]-a[0]))
+            for k in 0..6 { values[k]=a[k+1]+(b[k+1]-a[k+1])*u }
+            break
+        }
+    } else if clip.name=="Wave" {
+        let wave = smooth_unit(phase*4.0)*smooth_unit((1.0-phase)*4.0)
+        values[0]=0.42*wave
+        values[1]+=0.35*wave
+        values[2]+=0.48*wave
+        values[3]+=0.40*wave
+    } else if clip.style=="run" {
+        values[0]=0.26+0.13*std.f32.cos(phase*std.f32.TAU*2.0)
+        values[1]=0.38
+        values[2]=0.20
+        values[3]=0.21
+    }
+    values
+}
+
+priv fn articulate(r: Armature,mut p: Vec<Posture>,clip: ClipSpec,phase: f32) {
+    let v=articulation(clip,phase)
+    let opened=v[0]
+    let wide=0.57+0.8*v[1]-0.33*v[4]
+    let smile=v[2]-0.5
+    let brow=v[3]-0.5
+    for i in 0..r.joints.len() {
+        let name=r.joints[i].name
+        if name.starts_with("Digit") || name.starts_with("Knuckle") {
+            let curl: f32 = if clip.style=="run" { 44.0 } else if clip.name=="Wave" {
+                13.0 + 11.0*std.f32.cos(phase*std.f32.TAU*3.0)
+            } else { 10.0 + 6.0*std.f32.sin(phase*std.f32.TAU) }
+            let amount: f32=if name.starts_with("Knuckle") { 0.76 } else { 1.0 }
+            p[i].rot=angles(curl*amount,0.0,0.0)
+        } else if name=="Jaw" {
+            p[i].size=math.Vec3.new(wide,0.055+1.18*opened,0.74+0.26*v[5])
+            p[i].pos.y-=opened*r.height*0.003
+            p[i].pos.z-=r.height*0.016*(1.0-smooth_unit(opened*7.0))
+        } else if name=="Mouth" && joint_index(r,"Jaw") is .Some(_) {
+            p[i].size.x=wide
+            p[i].size.y=0.83+smile*1.25
+            p[i].pos.y-=r.height*0.010*opened
+            p[i].pos.z-=r.height*0.048*smooth_unit(opened*6.0)
+        } else if name=="Brow.L" || name=="Brow.R" {
+            let sign: f32=if name=="Brow.L" { 1.0 } else { -1.0 }
+            p[i].pos.y+=r.height*0.018*brow
+            p[i].rot=angles(0.0,0.0,sign*(smile*12.0-brow*27.0))
+        }
+    }
+}

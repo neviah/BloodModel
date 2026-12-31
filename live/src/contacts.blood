@@ -1,0 +1,75 @@
+namespace bloodlive
+
+// Use the closest point of the moving bone segment as a sphere center.
+priv fn capsule_contact(mut a: [f32], i: u64, b: u64, c: u64, radius: f32) {
+    let dx = a[c+4] - a[b+4]
+    let dy = a[c+5] - a[b+5]
+    let dz = a[c+6] - a[b+6]
+    let x = a[i+4] - a[b+4]
+    let y = a[i+5] - a[b+5]
+    let z = a[i+6] - a[b+6]
+    let f = (x*dx+y*dy+z*dz) / (dx*dx+dy*dy+dz*dz+1.0e-12)
+    let t = std.num.min(1.0, std.num.max(0.0, f))
+    let u = x - t*dx
+    let v = y - t*dy
+    let w = z - t*dz
+    let sq = u*u+v*v+w*w
+    let gap = radius + a[i+10]
+    if sq >= gap*gap { return }
+    if sq < 1.0e-14 {
+        a[i+6] += gap
+        return
+    }
+    let m = gap / std.f32.sqrt(sq) - 1.0
+    a[i+4] += u*m
+    a[i+5] += v*m
+    a[i+6] += w*m
+}
+
+// Discrete point versus triangle contact on the control mesh. Distribute
+// the correction using barycentric gradients, respecting pinned seams.
+priv fn cloth_contact(mut a: [f32], count: u64, b: u64, c: u64, d: u64) {
+    let x = a[c+4] - a[b+4]
+    let y = a[c+5] - a[b+5]
+    let z = a[c+6] - a[b+6]
+    let u = a[d+4] - a[b+4]
+    let v = a[d+5] - a[b+5]
+    let w = a[d+6] - a[b+6]
+    let nx = y*w - z*v
+    let ny = z*u - x*w
+    let nz = x*v - y*u
+    let det = nx*nx + ny*ny + nz*nz
+    if det < 1.0e-16 { return }
+    let inv = 1.0 / std.f32.sqrt(det)
+    let xx = x*x+y*y+z*z
+    let uu = u*u+v*v+w*w
+    let xu = x*u+y*v+z*w
+    for id in 0..count {
+        let i = id*12
+        if a[i] == 0.0 || i == b || i == c || i == d { continue }
+        let px = a[i+4]-a[b+4]
+        let py = a[i+5]-a[b+5]
+        let pz = a[i+6]-a[b+6]
+        let dist = (px*nx+py*ny+pz*nz)*inv
+        let gap = a[i+10] * 1.6
+        if dist.abs() >= gap { continue }
+        let xp = x*px + y*py + z*pz
+        let up = u*px + v*py + w*pz
+        let r = (xp*uu-up*xu) / det
+        let s = (up*xx-xp*xu) / det
+        if r < 0.0 || s < 0.0 || r+s > 1.0 { continue }
+        let wb = if a[b] == 0.0 { 0.0 } else { 1.0-r-s }
+        let wc = if a[c] == 0.0 { 0.0 } else { r }
+        let wd = if a[d] == 0.0 { 0.0 } else { s }
+        let depth = if dist >= 0.0 { gap-dist } else { -gap-dist }
+        let push = inv * depth / (1.0+wb*wb+wc*wc+wd*wd)
+        let normal = [nx, ny, nz]
+        for k in 0..3 {
+            let value = normal[k]*push
+            a[i+4+k] += value
+            a[b+4+k] -= value*wb
+            a[c+4+k] -= value*wc
+            a[d+4+k] -= value*wd
+        }
+    }
+}

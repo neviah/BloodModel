@@ -11,7 +11,8 @@ priv fn valid_clip(r: Armature, c: ClipSpec) -> bool {
     if c.name.is_empty() || !c.seconds.is_finite() || c.seconds < 0.4 || c.seconds > 10.0 ||
         !c.intensity.is_finite() || c.intensity < 0.0 || c.intensity > 1.5 ||
         !c.wind.is_finite() || c.wind.abs() > 20.0 || c.tracks.len() > 128 { return false }
-    if c.style != "walk" && c.style != "run" && c.style != "idle" && c.style != "custom" { return false }
+    if c.style != "walk" && c.style != "run" && c.style != "idle" && c.style != "custom" && c.style != "speech" { return false }
+    if c.style=="speech" && (c.tracks.len()!=1 || c.tracks[0].joint!="Jaw") { return false }
     for t in c.tracks {
         let .Some(id) = joint_index(r, t.joint) else { return false }
         if r.joints[id].kind != "bone" || t.frames.len() < 2 || t.frames.len() > 128 { return false }
@@ -19,6 +20,9 @@ priv fn valid_clip(r: Armature, c: ClipSpec) -> bool {
         for f in t.frames {
             if f.len() != 7 || f[0] <= prev || f[0] > 1.0 { return false }
             for v in f { if !v.is_finite() || v.abs() > 10000.0 { return false } }
+            if c.style=="speech" {
+                for i in 1..7 { if f[i]<0.0 || f[i]>1.0 { return false } }
+            }
             prev = f[0]
         }
         if t.frames[0][0] != 0.0 || prev != 1.0 { return false }
@@ -203,7 +207,9 @@ priv fn performance(r: Armature, clip: ClipSpec, phase: f32) -> Vec<Posture> {
         if joint_index(r, "Chest") is .Some(i) { p[i].pos.y += sn * a * r.height * 0.003 }
     }
     if clip.style != "custom" { expression_pose(r, mut p, phase, clip.seconds) }
+    articulate(r,mut p,clip,phase)
     for track in clip.tracks {
+        if clip.style=="speech" { continue }
         if joint_index(r, track.joint) is .Some(i) { apply_track(mut p[i], track, phase, r.scale) }
     }
     move p

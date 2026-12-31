@@ -41,7 +41,7 @@ output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font
  <button id="gust">Send a gust</button>
 </section>
 <section>
- <h2>Camera &amp; light</h2>
+ <label class="between"><b>Toon shading &amp; ink</b><input id="toon" type="checkbox" checked></label>
  <div class="buttons"><button id="body" aria-pressed="true">Full body</button><button id="face" aria-pressed="false">Eyes</button></div>
  <label class="between"><b>Eye reflections</b><input id="eyes" type="checkbox" checked></label>
  <label><span class="between">Light angle <output id="angle"></output></span><input id="light" type="range" min="-105" max="105" step="1" value="-30"></label>
@@ -63,14 +63,27 @@ try {
   const {camera,draw,eyeCount}=await renderer(canvas,model);
   const o=model.options;
   for(const [i,clip] of model.clips.entries()) $('clips').add(new Option(clip.name,i));
-  $('clips').onchange=()=>model.choose(+$('clips').value);
-  $('play').onclick=()=>{o.play=!o.play;$('play').textContent=o.play?'Pause':'Play'};
-  $('restart').onclick=model.reset;
+  const wav='BLOODMODEL_SPEECH';
+  const audio=wav?new Audio('data:audio/wav;base64,'+wav):null;
+  const speaking=()=>audio&&model.clip.name==='Dialogue';
+  function syncAudio(restart){
+    if(!audio)return;
+    if(restart) audio.currentTime=0;
+    audio.loop=true;audio.playbackRate=o.speed;
+    if(o.play&&speaking()) audio.play().catch(report);
+    else audio.pause();
+  }
+  $('clips').onchange=()=>{model.choose(+$('clips').value);syncAudio(true)};
+  $('play').onclick=()=>{o.play=!o.play;$('play').textContent=o.play?'Pause':'Play';syncAudio(false)};
+  $('restart').onclick=()=>{model.reset();syncAudio(true)};
   $('gust').onclick=()=>model.gust(o.wind<0?-18:18);
   $('live').onchange=()=>{
     o.live=$('live').checked;
     for(const id of ['wind','stiffness','gust']) $(id).disabled=!o.live;
   };
+  $('toon').checked=o.toon;
+  $('toon').disabled=!model.ramps;
+  $('toon').onchange=()=>{o.toon=$('toon').checked};
   $('eyes').onchange=()=>{o.eyes=$('eyes').checked};
   $('face').disabled=$('eyes').disabled=!eyeCount;
   if(!eyeCount) $('eyes').checked=o.eyes=false;
@@ -82,7 +95,7 @@ try {
     const change=()=>{$(out).textContent=update(+$(id).value)};
     $(id).oninput=change;change();
   }
-  slider('speed','rate',v=>(o.speed=v).toFixed(2)+'×');
+  slider('speed','rate',v=>{o.speed=v;if(audio)audio.playbackRate=v;return v.toFixed(2)+'×'});
   slider('wind','air',v=>(o.wind=v).toFixed(1));
   slider('stiffness','tension',v=>(o.stiffness=v).toFixed(2)+'×');
   slider('light','angle',v=>{camera.light=v*Math.PI/180;return v+'°'});
@@ -109,7 +122,7 @@ try {
   let prev;
   function tick(now){
     try {
-      model.advance(prev===undefined?0:(now-prev)/1000);prev=now;
+      model.advance(prev===undefined?0:(now-prev)/1000,speaking()?audio.currentTime:undefined);prev=now;
       $('shadow').style.top=(draw()*100)+'%';
       const label=model.clip.name+'  ·  '+(o.live?'Live physics':'Baked motion');
       if($('status').textContent!==label) $('status').textContent=label;
