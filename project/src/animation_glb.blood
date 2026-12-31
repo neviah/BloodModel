@@ -18,6 +18,22 @@ priv fn gltf_skin_channels(mut w: Writer, weights: Vec<Influence>) -> str {
     ",\"JOINTS_0\":$joints,\"WEIGHTS_0\":$values"
 }
 
+// Live metadata is optional for glTF clients. All distances and collider
+// offsets are in metres. IDs index skin.joints, never the mesh node list.
+priv fn live_metadata(r: Armature) -> str {
+    let kinds: Vec<str> = []
+    let edges: Vec<str> = []
+    let balls: Vec<str> = []
+    let wind: Vec<str> = []
+    for j in r.joints {
+        kinds.push(if j.kind == "hair" { "1" } else if j.kind == "cloth" { "2" } else { "0" })
+    }
+    for e in r.links { edges.push("[${e.a},${e.b},${e.length},${e.stiffness}]") }
+    for b in r.balls { balls.push("[${b.joint},${b.offset.x},${b.offset.y},${b.offset.z},${b.radius}]") }
+    for c in r.clips { wind.push("${c.wind}") }
+    "{\"version\":1,\"height\":${r.height},\"kinds\":${array(kinds)},\"links\":${array(edges)},\"balls\":${array(balls)},\"wind\":${array(wind)}}"
+}
+
 priv fn gltf_skeleton(mut w: Writer, rig: Armature) -> str {
     let first = w.nodes.len()
     w.roots.push("$first")
@@ -42,7 +58,7 @@ priv fn gltf_skeleton(mut w: Writer, rig: Armature) -> str {
         w.data.push_u32_le(1.0f32.to_bits())
     }
     let inv = gltf_attribute(mut w, start, ids.len(), "MAT4", "")
-    ",\"skins\":[{\"name\":\"BloodModel\",\"joints\":${array(ids)},\"skeleton\":$first,\"inverseBindMatrices\":$inv}]"
+    ",\"skins\":[{\"name\":\"BloodModel\",\"joints\":${array(ids)},\"skeleton\":$first,\"inverseBindMatrices\":$inv,\"extras\":{\"bloodModel\":${live_metadata(rig)}}}]"
 }
 
 priv fn varies(p: Posture, bind: Posture, mode: u64) -> bool {

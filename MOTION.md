@@ -14,7 +14,7 @@ Download the [animated Lumi GLB](examples/lumi-motion.glb) or build it in the Wi
 
 On a Unix source build use `bash bloodmodel.sh --rig designs/lumi.rig.json references/lumi.png designs/lumi-studio.json`. The native program accepts `--rig FILE` at the end of its usual arguments.
 
-Open the GLB in a glTF viewer with an animation selector. In Blender, import glTF 2.0, select the BloodModel armature and choose an action in the Dope Sheet’s Action Editor. Use the clip’s frame range for playback. The PNG from the launcher shows the neutral bind pose.
+Open the GLB in a glTF viewer with an animation selector. In Blender, import glTF 2.0, select the BloodModel armature and choose an action in the Dope Sheet’s Action Editor. Use the clip’s frame range for playback. The PNG from the launcher shows the neutral bind pose. Add `-Live` with Node.js 24 to create an [interactive viewer](LIVE.md) with real-time hair, cloth and eye reflections.
 
 | Clips | What to inspect |
 | --- | --- |
@@ -75,13 +75,13 @@ Key a bone with `[phase, rx, ry, rz, dx, dy, dz]`. Phase rises strictly from 0 t
 
 ![Gaze, blink and wave close-ups](examples/lumi-face.png)
 
-For movable eyes, layer the whites, pupils, irises, glints and lashes on the curved face. Follow the Eye → Gaze → Glint and Eye → Lid hierarchy for each side. Use a Mouth control for the smile and optional Brow controls. Non-custom clips at least two seconds long add expression motion. Blood shades named Head, Cheek, Eye white, Eye iris and Amber iris surfaces in vertex colors. Eye highlights also use glossy materials. Dense geometry helps close-ups. Projected textures take precedence over vertex shading. Inspect for an eye baked onto the skin under a moving lid. Start with authored colors for animated faces. These controls do not include speech visemes.
+For movable eyes, layer the whites, pupils, irises, glints and lashes on the curved face. Follow the Eye → Gaze → Glint and Eye → Lid hierarchy for each side. Use a Mouth control for the smile and optional Brow controls. Non-custom clips at least two seconds long add expression motion. Blood shades named Head, Cheek, Eye white, Eye iris and Amber iris surfaces in vertex colors. Eye highlights also use glossy materials. Dense geometry helps close-ups. A layered face with an `Eye iris` part keeps authored head and facial colors when texture baking is enabled. Inspect the atlas and edges near the moving lids. Start with authored colors for animated faces. These controls do not include speech visemes.
 
 ### Hair and clothes
 
 Each simulated particle connects to its parent at its rest distance. Add pairs of joint names to `links` to brace adjacent cloth rows and diagonals. Attach collision spheres to moving bones with `{"joint":"Chest","at":[300,453,0],"radius":68}`. Centers and radii use bind-pose pixels. Up to 1,024 extra links and 64 spheres are supported.
 
-The Blood solver integrates inertia, drag, gravity, gusts and a pull toward the moving bind shape. It projects lengths and sphere contacts six times per substep, with four substeps per output frame. Two warm-up cycles precede the recorded cycle. The GLB stores the resulting joint transforms. Wind or edits to an action require rebuilding to recompute the response. There is no live physics in the viewer, full fabric self-collision or guarantee against mesh intersections.
+The Blood solver integrates inertia, drag, gravity, gusts and a pull toward the moving bind shape. It projects lengths and sphere contacts six times per substep, with four substeps per output frame. Two warm-up cycles precede the recorded cycle. The GLB stores the resulting joint transforms. Ordinary GLB playback uses the precomputed response. [BloodModel’s live viewer](LIVE.md) recomputes motion from the embedded rig and adjustable wind. Neither solver guarantees full fabric self-collision or intersection-free meshes.
 
 ## Verify an export
 

@@ -3,6 +3,9 @@ param(
     [Parameter(Position=1)][ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]*$')][string] $Design = 'auto',
     [string] $Recipe,
     [string] $Rig,
+    [switch] $Live,
+    [switch] $BuildLive,
+    [switch] $SetupLive,
     [string] $Name,
     [switch] $Study,
     [switch] $SetupPose,
@@ -22,7 +25,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $advanced = $Side -or $Back -or $Texture
-if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose) {
+if ($Live -and (!$Image -or !$Rig)) { throw 'Use -Live with an image, a separate-part design and -Rig.' }
+if ($Live -and !(Get-Command node -ErrorAction SilentlyContinue)) { throw 'Install Node.js 24 to package a live viewer.' }
+if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose -and !$BuildLive -and !$SetupLive) {
     Write-Host 'Drop a PNG, JPEG or WebP on bloodmodel.cmd, or run'
     Write-Host '  .\bloodmodel.cmd references\lumi.png'
     Write-Host '  .\bloodmodel.cmd references\lumi.png lumi'
@@ -30,7 +35,7 @@ if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose) {
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Study'
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json -Fit'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Fit -Texture'
-    Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Name dance'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Live -Name dance'
     Write-Host '  .\bloodmodel.cmd -SetupPose   (optional, requires Node.js 24)'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Pose'
     Write-Host '  .\bloodmodel.cmd -Setup     (first source build)'
@@ -135,11 +140,26 @@ if ($Setup -or $Build -or $Test) {
         }
     } finally { Pop-Location }
 }
+if ($BuildLive -or $SetupLive) {
+    . "$PSScriptRoot\toolchain.ps1"
+    Enable-LocalCompilers
+    if ($SetupLive) { Install-LiveCompiler }
+    if ($env:BLOODMODEL_WASM_CC) { $env:BLOOD_CC=$env:BLOODMODEL_WASM_CC }
+    else { $env:BLOOD_CC="$root\.tools\wasi\bin\clang.exe" }
+    if (!$env:BLOOD_WASM_LD) { $env:BLOOD_WASM_LD="$root\.tools\wasi\bin\wasm-ld.exe" }
+    if (!(Test-Path -LiteralPath $env:BLOOD_CC)) { throw 'Run -SetupLive once or set BLOODMODEL_WASM_CC and BLOOD_WASM_LD.' }
+    $env:BLOOD_DB="$env:BLOOD_DB-live"
+    Push-Location -LiteralPath .\live
+    try {
+        & blood.exe build --opt 1 --target wasm32-unknown-unknown --emit cdylib -o "$root\bin\bloodlive.wasm"
+        if ($LASTEXITCODE) { throw 'Blood WebAssembly build failed' }
+    } finally { Pop-Location }
+}
 if ($Image) {
     if (!(Test-Path -LiteralPath $program)) { throw 'Run .\bloodmodel.cmd -Setup once to compile the generator.' }
     $stem = "generated\$Name"
     foreach ($suffix in '','.side','.back') {
-        foreach ($ext in 'png','glb','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','pose.json','pose.png') {
+        foreach ($ext in 'png','glb','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','pose.json','pose.png','live.html') {
             if ("$root\$stem$suffix.$ext" -in $inputs) { throw 'Choose a different -Name to protect the input.' }
         }
     }
@@ -149,6 +169,10 @@ if ($Image) {
     }
     & $program $file.FullName $model $stem @options
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($Live) {
+        & node "$PSScriptRoot\live.mjs" "$stem.glb"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
     if ($Study) { Write-Host "$root\$stem.mask.png" }
     else { Write-Host "$root\$stem.png" }
 }

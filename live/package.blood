@@ -1,0 +1,5 @@
+Package {
+    name: "bloodlive"
+    src: "src"
+    ffi: Ffi { symbols: ["bm_step", "bm_eye"] }
+}

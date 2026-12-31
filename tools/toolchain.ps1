@@ -28,6 +28,14 @@ function Install-LocalCompilers {
     }
 }
 
+function Install-LiveCompiler {
+    $label='wasi-sdk-35.0-x86_64-windows'
+    New-Item -ItemType Directory -Force -Path .tools\wasi | Out-Null
+    Get-VerifiedArchive "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/$label.tar.gz" '.tools\wasi-sdk.tar.gz' '1b7b1a913800d15a033e70ec0d2ea5809023e683e08d0d57fd88c752545935ab'
+    & tar.exe -xf .tools/wasi-sdk.tar.gz --strip-components 1 -C .tools/wasi "$label/bin/clang.exe" "$label/bin/wasm-ld.exe" "$label/bin/libxml2.dll"
+    if ($LASTEXITCODE) { throw 'WASI SDK extraction failed' }
+}
+
 function Enable-LocalCompilers {
     $env:PATH = "$root\.tools\blood\bin;$root\.tools\llvm\bin;$env:PATH"
     $env:BLOOD_CC = "$root\.tools\llvm\bin\clang.exe"

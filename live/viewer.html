@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BloodModel · Motion studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:#141a24;color:#f2f5fc;display:grid;grid-template-columns:minmax(0,1fr) 308px;min-height:100dvh}
+main{position:relative;height:100dvh;overflow:hidden;background:radial-gradient(ellipse at 45% 30%,#fff 0%,#edf1f9 55%,#cfdae9 100%);color:#24334c}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+#shadow{position:absolute;left:50%;transform:translate(-50%,-48%);height:5%;width:45%;background:radial-gradient(ellipse,#29365942,transparent 67%)}
+aside{padding:26px 24px 18px;display:flex;flex-direction:column;gap:22px;background:linear-gradient(145deg,#202938,#141a24 60%);box-shadow:0 0 20px #13234122;z-index:2}
+header,.between,.buttons,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{font-weight:680;letter-spacing:-.6px;font-size:21px}header span{font:600 11px system-ui;letter-spacing:1px;border:1px solid #59697f;border-radius:6px;padding:4px 7px;color:#ccd6ed}
+b{font-weight:600}h2,footer{font:650 11px system-ui;text-transform:uppercase;letter-spacing:1.5px;color:#98acc8;margin:0}
+section{display:grid;gap:14px;border-top:1px solid #364050;padding-top:20px}
+button,select{border-radius:9px;border:1px solid #46516a;background:#293347;color:#f8faff;padding:10px 12px;font:600 14px system-ui;cursor:pointer;flex:1}
+button:hover,select:hover{background:#34425b}button:disabled,input:disabled{opacity:.45;cursor:default}button[aria-pressed=true],#gust{background:#91e3dd;border-color:#91e3dd;color:#0d3238}
+#gust:hover{background:#b7f7ee}select{width:100%}input{accent-color:#91e3dd;cursor:pointer}input[type=range]{width:100%;margin:7px 0 0}input[type=checkbox]{width:18px;height:18px;margin:0}
+output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font-size:13px}footer{margin-top:auto;font-size:10px;letter-spacing:1px}
+.stamp,.assist{position:absolute;pointer-events:none;left:24px;font-size:13px;letter-spacing:.2px}.stamp{top:20px;font-weight:600;background:#ffffffbd;border:1px solid #cdd8e5;padding:6px 12px;border-radius:20px}
+.stamp:before{content:"";display:inline-block;margin-right:8px;background:#138479;width:8px;height:8px;border-radius:50%}.assist{bottom:18px;color:#425574;background:#f0f4fbd9;border-radius:7px;padding:5px 9px}
+@media(min-width:761px) and (max-height:790px){aside{gap:14px;padding-top:18px}section{gap:10px;padding-top:14px}}
+#message{display:none;position:absolute;inset:24% 8% auto;background:white;color:#8d3344;padding:20px;border-radius:12px;overflow-wrap:anywhere}
+@media(max-width:760px){body{display:block}main{height:60dvh;min-height:300px}aside{gap:16px;padding:17px 22px}section{padding-top:14px;gap:10px}.assist{display:none}.stamp{top:10px;left:10px;font-size:11px}}
+</style></head>
+<body>
+<main>
+ <div id="shadow"></div><canvas aria-label="Interactive 3D character. Drag to orbit and scroll to zoom."></canvas>
+ <div class="stamp" id="status">Loading Blood</div><div class="assist">Drag to orbit · Scroll to zoom · Space to pause</div><div id="message" role="alert"></div>
+</main>
+<aside>
+<header>BloodModel <span>STUDIO</span></header>
+<section>
+ <h2>Animation</h2>
+ <select id="clips" aria-label="Animation clip"></select>
+ <div class="buttons"><button id="play">Pause</button><button id="restart">Restart</button></div>
+ <label><span class="between">Speed <output id="rate"></output></span><input id="speed" type="range" min=".25" max="1.75" step=".05" value="1"></label>
+</section>
+<section>
+ <label class="between"><b>Live hair &amp; cloth</b><input id="live" type="checkbox" checked></label>
+ <label><span class="between">Crosswind <output id="air"></output></span><input id="wind" type="range" min="-10" max="10" step=".1" value="1.6"></label>
+ <label><span class="between">Stiffness <output id="tension"></output></span><input id="stiffness" type="range" min=".35" max="2" step=".05" value="1"></label>
+ <button id="gust">Send a gust</button>
+</section>
+<section>
+ <h2>Camera &amp; light</h2>
+ <div class="buttons"><button id="body" aria-pressed="true">Full body</button><button id="face" aria-pressed="false">Eyes</button></div>
+ <label class="between"><b>Eye reflections</b><input id="eyes" type="checkbox" checked></label>
+ <label><span class="between">Light angle <output id="angle"></output></span><input id="light" type="range" min="-105" max="105" step="1" value="-30"></label>
+</section>
+<footer><span id="stats"></span><span>Blood · WASM</span></footer>
+</aside>
+<script type="module">
+/* CORE */
+/* RENDER */
+const $=id=>document.getElementById(id);
+const canvas=document.querySelector('canvas');
+const decode=base64=>Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+function report(error){
+  $('message').style.display='block';$('message').textContent=error.message;
+  $('status').textContent='Preview unavailable';console.error(error);
+}
+try {
+  const model=createLive(decode('BLOODMODEL_GLB'),decode('BLOODMODEL_WASM'));
+  const {camera,draw,eyeCount}=await renderer(canvas,model);
+  const o=model.options;
+  for(const [i,clip] of model.clips.entries()) $('clips').add(new Option(clip.name,i));
+  $('clips').onchange=()=>model.choose(+$('clips').value);
+  $('play').onclick=()=>{o.play=!o.play;$('play').textContent=o.play?'Pause':'Play'};
+  $('restart').onclick=model.reset;
+  $('gust').onclick=()=>model.gust(o.wind<0?-18:18);
+  $('live').onchange=()=>{
+    o.live=$('live').checked;
+    for(const id of ['wind','stiffness','gust']) $(id).disabled=!o.live;
+  };
+  $('eyes').onchange=()=>{o.eyes=$('eyes').checked};
+  $('face').disabled=$('eyes').disabled=!eyeCount;
+  if(!eyeCount) $('eyes').checked=o.eyes=false;
+  const particles=model.bones.filter(b=>b.kind).length;
+  if(!particles){
+    $('live').checked=false;$('live').disabled=true;$('live').onchange();
+  }
+  function slider(id,out,update){
+    const change=()=>{$(out).textContent=update(+$(id).value)};
+    $(id).oninput=change;change();
+  }
+  slider('speed','rate',v=>(o.speed=v).toFixed(2)+'×');
+  slider('wind','air',v=>(o.wind=v).toFixed(1));
+  slider('stiffness','tension',v=>(o.stiffness=v).toFixed(2)+'×');
+  slider('light','angle',v=>{camera.light=v*Math.PI/180;return v+'°'});
+  function focus(face){
+    camera.face=face;camera.zoom=1;camera.pitch=0;camera.yaw=0;
+    $('body').setAttribute('aria-pressed',!face);$('face').setAttribute('aria-pressed',face);
+    $('shadow').hidden=face;
+  }
+  $('body').onclick=()=>focus(false);$('face').onclick=()=>focus(true);
+  $('stats').textContent=particles+' particles';
+  let drag;
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};
+  canvas.onlostpointercapture=()=>{drag=null};
+  canvas.onpointermove=e=>{
+    if(!drag||!canvas.hasPointerCapture(e.pointerId)) return;
+    camera.yaw-=(e.clientX-drag[0])*.009;
+    camera.pitch=Math.max(-1.15,Math.min(1.15,camera.pitch+(e.clientY-drag[1])*.007));
+    drag=[e.clientX,e.clientY];
+  };
+  canvas.onwheel=e=>{e.preventDefault();camera.zoom=Math.min(4,Math.max(.48,camera.zoom*Math.exp(-e.deltaY*.001)))};
+  window.onkeydown=e=>{
+    if(e.code==='Space'&&e.target===document.body){e.preventDefault();$('play').click()}
+  };
+  let prev;
+  function tick(now){
+    try {
+      model.advance(prev===undefined?0:(now-prev)/1000);prev=now;
+      $('shadow').style.top=(draw()*100)+'%';
+      const label=model.clip.name+'  ·  '+(o.live?'Live physics':'Baked motion');
+      if($('status').textContent!==label) $('status').textContent=label;
+      requestAnimationFrame(tick);
+    } catch(error){report(error)}
+  }
+  /* INSPECT */
+  tick(performance.now());
+} catch(error){report(error)}
+</script></body></html>

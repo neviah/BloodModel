@@ -2,7 +2,7 @@
 
 **Turn reference pictures into editable 3D models with a coding agent.** BloodModel builds meshes, fits them to drawings and exports self-contained GLB files. The geometry, rigging, animation and physics code is written in [Blood](https://github.com/anomalyco/blood). It runs locally on the CPU.
 
-[Download for Windows x64](https://github.com/neviah/BloodModel/releases/latest/download/BloodModel-Windows.zip) · [Modeling guide](GUIDE.md) · [Rigging and animation](MOTION.md) · [Agent instructions](AGENTS.md) · [MIT license](LICENSE)
+[Download for Windows x64](https://github.com/neviah/BloodModel/releases/latest/download/BloodModel-Windows.zip) · [Modeling guide](GUIDE.md) · [Rigging and animation](MOTION.md) · [Live viewer](LIVE.md) · [Agent instructions](AGENTS.md) · [MIT license](LICENSE)
 
 ![Lumi shown from the front, three-quarter, side and rear](examples/lumi-studio.png)
 
@@ -21,6 +21,14 @@ Find the results in `generated/`. Open the GLB in Blender or another glTF viewer
 **What the agent does** — It interprets the subject, authors parts in code, chooses plausible depth and reviews the result. A single photograph leaves the far side and hidden details uncertain. The agent and the quality of the references matter. For animation, the agent adds a skeleton and binds the separate parts using a rig file.
 
 **What the engine does** — It reads PNG, JPEG and WebP files, builds and shades geometry, measures projected outlines, fits the model and writes a GLB and four-view PNG. Dropping an image on `bloodmodel.cmd` alone makes a quick inflated cutout with repeated artwork on the back. Use an agent for separate limbs, hair, costume and surfaces.
+
+## Try real-time motion
+
+Open `examples/lumi-motion.live.html` from the extracted package. Pause Lumi, send a gust through her hair and scarf, then select **Eyes** and drag to orbit. Change the light angle to move the catchlights. The page runs offline in a WebGL 2 browser.
+
+![BloodModel live motion studio](examples/lumi-studio-live.png)
+
+To make your own viewer, add `-Live` to a rigged export. Packaging uses Node.js 24. The [live viewer guide](LIVE.md) covers authoring, the WebAssembly build and checks. The GLB contains standard baked clips plus the rig metadata needed by BloodModel. The companion HTML runs the Blood physics and eye renderer as you interact.
 
 ## Make a character move
 
@@ -86,6 +94,7 @@ Use a front view, a profile facing the **left edge of its picture** and an optio
 | `-Study` | A foreground mask, bounds and sampled horizontal runs. Inspect the mask before fitting. |
 | `-Measure` | Per-view intersection over union (IoU) and error maps. Teal marks missing coverage, orange marks excess. |
 | `-Fit` | Tries bounded deformations on a shared mesh. With extra views or texture baking it checks every proposal across all cameras. A step must improve the mean, and no view may fall more than 0.2 percentage points below its starting score. |
+| `-Live` | Package a rigged GLB and the Blood WebAssembly module into a standalone `.live.html` viewer. |
 | `-Rig` | Adds a skeleton, skin weights and optional motion clips from an editable JSON file. Omit for a static export. |
 | `-Texture` | Bakes visible reference detail into an embedded PNG atlas. Surface direction, occlusion and color checks limit incorrect projections. Unseen triangles use the authored material color. |
 | `-Mask`, `-SideMask`, `-BackMask` | Source-sized white-on-black or transparent masks for each camera. |
@@ -115,6 +124,7 @@ bash bloodmodel.sh --setup
 bash bloodmodel.sh --test
 bash bloodmodel.sh references/lumi.png designs/lumi-studio.json fit - - - on - -
 bash bloodmodel.sh --rig designs/lumi.rig.json references/lumi.png designs/lumi-studio.json
+bash bloodmodel.sh --live --rig designs/lumi.rig.json references/lumi.png designs/lumi-studio.json
 ```
 
 Unix positional arguments are `IMAGE DESIGN MODE MASK SIDE BACK TEXTURE SIDE_MASK BACK_MASK`. Use `-` for a missing image or mask and `on` or `off` for texture. Pose commands are `bash bloodmodel.sh --setup-pose` and `bash bloodmodel.sh --pose references/lumi.png hero`.

@@ -1,7 +1,7 @@
 namespace bloodmodel
 
 // Local coordinates keep the shading attached to the moving eye layers.
-// Preserve the recipe palette and leave projected artwork untouched.
+// Preserve the recipe palette across shading and moving facial layers.
 priv fn face_color(name: str, base: math.Vec3, x: f32, y: f32) -> math.Vec3 {
     let radius = std.f32.sqrt(x * x + y * y)
     let edge = smooth_unit((radius - 0.58) * 2.5)
@@ -22,12 +22,19 @@ priv fn face_color(name: str, base: math.Vec3, x: f32, y: f32) -> math.Vec3 {
 }
 
 priv fn shade_face(mut scene: Scene) {
+    let layered = false
+    for p in scene.parts { if p.name == "Eye iris" { layered = true } }
     for p in mut scene.parts {
         let n = p.name
         let iris = (n == "Eye iris" || n.starts_with("Eye iris ") || n.starts_with("Amber iris")) &&
             !n.starts_with("Eye iris rim")
         let eye = iris || n.starts_with("Eye white")
         if eye || n.starts_with("Eye glint") || n.starts_with("Eye pupil") { p.roughness = 0.22 }
+        // A projected pupil painted into a face would stay open behind
+        // the animated blink. Keep independent layers in authored colors.
+        if layered && (n == "Head" || n.starts_with("Eye ") || n.starts_with("Cheek") ||
+            n.starts_with("Amber iris") || n.starts_with("Honey light") || n.starts_with("Smile") ||
+            n.starts_with("Lash wing")) { p.uv = [] }
         if !p.uv.is_empty() || !(eye || n == "Head" || n.starts_with("Cheek")) { continue }
         let lo = p.points[0]
         let hi = lo
