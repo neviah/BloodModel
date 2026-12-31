@@ -63,7 +63,7 @@ Start with [sprig.json](designs/sprig.json). Use UTF-8 JSON. Set `width` and `he
 - The upper left is `(0,0)`. X goes right, Y goes down, positive Z comes toward you. Positions, depths and radii use the same pixel units. Dimensions are radii, so a 100-pixel-wide head has a horizontal radius of 50.
 - An `oval` takes one row `[x,y,z,rx,ry,rz]`. A `loft` takes two or more horizontal sections `[x,y,z,rx,rz]` with strictly increasing Y. A `sweep` follows two or more points `[x,y,z,radius]` with a smooth centreline. Use positive radii, including a small radius at pointed ends.
 - Use up to 512 parts, 128 rows per part and 4096 rows overall. Recipes describe the actual geometry. They contain no executable code. Use a Blood model for custom logic.
-- GLB coordinates are in metres, +Y up and +Z toward the front. The lowest point is grounded at Y = 0. Each part has its own named node, triangle mesh, normals and material. These are static objects with overlapping parts. No skeleton, animation, skinning or print-ready union is generated. A single drawing does not determine a unique side view or back.
+- GLB coordinates are in metres, +Y up and +Z toward the front. The lowest point is grounded at Y = 0. Each part has its own named node, triangle mesh, normals and material. By default the parts overlap and remain separate. For skinning and animation, supply a [rig file](MOTION.md). Neither mode makes a print-ready union. A single drawing does not determine a unique side view or back.
 
 ## Curved surfaces
 

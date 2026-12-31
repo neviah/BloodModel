@@ -17,8 +17,13 @@ case "${1:-}" in
   --build) (cd "$root/project" && blood build bloodmodel.main -o "$root/bin/bloodmodel"); exit ;;
   --test) (cd "$root/project" && blood check && blood test); exit ;;
 esac
+extra=()
+if [[ ${1:-} == --rig && $# -ge 3 ]]; then
+    extra=(--rig "$2")
+    shift 2
+fi
 if [[ $# -lt 1 || ( $# -gt 4 && $# -ne 9 ) ]]; then
-    echo 'Usage: bash bloodmodel.sh IMAGE [DESIGN [study|measure|fit [MASK [SIDE BACK on|off SIDE_MASK BACK_MASK]]]]' >&2
+    echo 'Usage: bash bloodmodel.sh [--rig FILE] IMAGE [DESIGN [study|measure|fit [MASK [SIDE BACK on|off SIDE_MASK BACK_MASK]]]]' >&2
     exit 2
 fi
 design="${2:-auto}"
@@ -30,12 +35,13 @@ else
 fi
 file="$(basename "$1")"
 stem="$root/generated/${file%.*}-$label"
+if (( ${#extra[@]} )); then stem="$stem-rigged"; fi
 if [[ "${3:-}" == fit ]]; then stem="$stem-fit"; fi
 if [[ $# == 9 ]]; then stem="$stem-views"; fi
 if [[ "${7:-}" == on ]]; then stem="$stem-baked"; fi
 for suffix in '' .side .back; do
     for ext in png glb study.json mask.png match.json overlap.png views.json atlas.png; do
-        for arg in "$@"; do
+        for arg in "$@" "${extra[@]}"; do
             if [[ "$stem$suffix.$ext" -ef "$arg" ]]; then
                 echo 'Output would overwrite an input' >&2
                 exit 2
@@ -43,4 +49,4 @@ for suffix in '' .side .back; do
         done
     done
 done
-"$root/bin/bloodmodel" "$1" "$design" "$stem" "${@:3}"
+"$root/bin/bloodmodel" "$1" "$design" "$stem" "${@:3}" "${extra[@]}"

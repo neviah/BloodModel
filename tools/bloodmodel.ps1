@@ -2,6 +2,7 @@ param(
     [Parameter(Position=0)][string] $Image,
     [Parameter(Position=1)][ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]*$')][string] $Design = 'auto',
     [string] $Recipe,
+    [string] $Rig,
     [string] $Name,
     [switch] $Study,
     [switch] $SetupPose,
@@ -29,6 +30,7 @@ if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose) {
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Study'
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json -Fit'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Fit -Texture'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Name dance'
     Write-Host '  .\bloodmodel.cmd -SetupPose   (optional, requires Node.js 24)'
     Write-Host '  .\bloodmodel.cmd references\lumi.png -Pose'
     Write-Host '  .\bloodmodel.cmd -Setup     (first source build)'
@@ -78,6 +80,14 @@ if ($Image) {
     } else {
         if (!$Name) { $Name = "$($file.BaseName)-$Design" }
         $model = $Design
+    }
+    if ($Rig) {
+        if ($Study -or $Pose -or $model -eq 'auto') { throw 'Use -Rig with a separate-part recipe or compiled design.' }
+        $binding = Get-Item -LiteralPath $Rig
+        if ($binding.PSIsContainer -or $binding.Extension -ne '.json') { throw 'Expected a .json rig.' }
+        $options += '--rig',$binding.FullName
+        $inputs += $binding.FullName
+        if (!$named) { $Name += '-rigged' }
     }
     if (!$named -and ($Study -or $Pose)) { $Name = $file.BaseName }
     if (!$named -and $Fit) { $Name += '-fit' }

@@ -2,6 +2,7 @@ Microsoft/
 .build/
 *.part
 designs/*-draft.json
+designs/*-draft.rig.json
 designs/pilot*.json
 designs/pilot/
 .tools/

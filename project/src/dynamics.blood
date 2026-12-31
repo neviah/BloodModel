@@ -1,0 +1,96 @@
+namespace bloodmodel
+
+// Inertial secondary motion in world space. Structural constraints join
+// consecutive samples. Extra cross-links supply cloth shear and bending.
+priv struct Dynamics {
+    position: Vec<math.Vec3>
+    prior: Vec<math.Vec3>
+}
+
+priv fn start_motion(world: Vec<Posture>) -> Dynamics {
+    let position: Vec<math.Vec3> = []
+    let prior: Vec<math.Vec3> = []
+    for p in world {
+        position.push(p.pos)
+        prior.push(p.pos)
+    }
+    Dynamics { position: move position, prior: move prior }
+}
+
+priv fn project_link(mut particles: Vec<math.Vec3>, r: Armature, edge: DistanceLink) {
+    let a = edge.a
+    let b = edge.b
+    let pin_a = r.joints[a].kind == "bone"
+    let pin_b = r.joints[b].kind == "bone"
+    let d = particles[b].sub(particles[a])
+    let len = d.length()
+    if len < 1.0e-8 { return }
+    let portion: f32 = if pin_a || pin_b { 1.0 } else { 0.5 }
+    let fix = d.scale((len - edge.length) / len * portion * edge.stiffness)
+    if !pin_a { particles[a] = particles[a].add(fix) }
+    if !pin_b { particles[b] = particles[b].sub(fix) }
+}
+
+priv fn simulate(mut sim: Dynamics, r: Armature, world: Vec<Posture>, dt: f32, wind: f32) {
+    for i in 0..world.len() {
+        let q = sim.position[i]
+        let kind = r.joints[i].kind
+        if kind == "bone" {
+            sim.position[i] = world[i].pos
+        } else {
+            let cloth = kind == "cloth"
+            let drag: f32 = if cloth { 10.0 } else { 13.0 }
+            let stiffness: f32 = if cloth { 118.0 } else { 168.0 }
+            let gravity: f32 = if cloth { -1.25 } else { -1.8 }
+            let speed = q.sub(sim.prior[i]).scale(1.0 / (1.0 + drag * dt))
+            let external = math.Vec3.new(wind * 0.35, gravity, -wind).scale(r.height)
+            let force = world[i].pos.sub(q).scale(stiffness).add(external)
+            sim.position[i] = q.add(speed).add(force.scale(dt * dt))
+        }
+        sim.prior[i] = q
+    }
+    for pass in 0..6 {
+        for link in r.links { project_link(mut sim.position, r, link) }
+        for ball in r.balls {
+            let base = world[ball.joint]
+            let center = base.pos.add(base.rot.mul_vec3(ball.offset))
+            for i in 0..world.len() {
+                if r.joints[i].kind == "bone" { continue }
+                let d = sim.position[i].sub(center)
+                if d.length_sq() < ball.radius * ball.radius {
+                    let n = d.try_normalize() ?? math.Vec3.Z
+                    sim.position[i] = center.add(n.scale(ball.radius))
+                }
+            }
+        }
+    }
+}
+
+priv fn bake_motion(r: Armature, c: ClipSpec) -> Vec<Vec<Posture>> {
+    let frames = (c.seconds * 30.0).round().to_u64()
+    let steps = frames * 4
+    let dt = c.seconds / steps.to_f32()
+    let first = hierarchy(r, performance(r, c, 0.0))
+    let sim = start_motion(first)
+    let out: Vec<Vec<Posture>> = []
+    // Warm up two periods, sample the third, close with the identical first pose.
+    for k in 0..(steps * 3) {
+        let phase = (k % steps).to_f32() / steps.to_f32()
+        let p = performance(r, c, phase)
+        let world = hierarchy(r, p)
+        let gust = c.wind * (0.68 + 0.29 * std.f32.sin(phase * std.f32.TAU) +
+            0.19 * std.f32.sin(phase * std.f32.TAU * 3.0))
+        simulate(mut sim, r, world, dt, gust)
+        if k < 2 * steps || k % 4 != 0 { continue }
+        for i in 1..r.joints.len() {
+            if r.joints[i].kind == "bone" { continue }
+            let parent = r.joints[i].parent
+            let v = sim.position[i].sub(sim.position[parent])
+            p[i].pos = world[parent].rot.conjugate().mul_vec3(v)
+        }
+        out.push(move p)
+    }
+    let end = out[0].clone()
+    out.push(move end)
+    move out
+}

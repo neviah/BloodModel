@@ -1,0 +1,210 @@
+namespace bloodmodel
+
+@derive(Copy)
+priv struct Posture {
+    pos: math.Vec3
+    rot: math.Quat
+    size: math.Vec3
+}
+
+priv fn valid_clip(r: Armature, c: ClipSpec) -> bool {
+    if c.name.is_empty() || !c.seconds.is_finite() || c.seconds < 0.4 || c.seconds > 10.0 ||
+        !c.intensity.is_finite() || c.intensity < 0.0 || c.intensity > 1.5 ||
+        !c.wind.is_finite() || c.wind.abs() > 20.0 || c.tracks.len() > 128 { return false }
+    if c.style != "walk" && c.style != "run" && c.style != "idle" && c.style != "custom" { return false }
+    for t in c.tracks {
+        let .Some(id) = joint_index(r, t.joint) else { return false }
+        if r.joints[id].kind != "bone" || t.frames.len() < 2 || t.frames.len() > 128 { return false }
+        let prev: f32 = -1.0
+        for f in t.frames {
+            if f.len() != 7 || f[0] <= prev || f[0] > 1.0 { return false }
+            for v in f { if !v.is_finite() || v.abs() > 10000.0 { return false } }
+            prev = f[0]
+        }
+        if t.frames[0][0] != 0.0 || prev != 1.0 { return false }
+        for i in 1..7 { if t.frames[0][i] != t.frames[t.frames.len() - 1][i] { return false } }
+    }
+    true
+}
+
+priv fn joint_offset(r: Armature, i: u64) -> math.Vec3 {
+    let v = r.joints[i].rest
+    if i == 0 { return v }
+    v.sub(r.joints[r.joints[i].parent].rest)
+}
+
+priv fn rest_pose(r: Armature) -> Vec<Posture> {
+    let result: Vec<Posture> = []
+    for i in 0..r.joints.len() {
+        result.push(Posture { pos: joint_offset(r, i), rot: math.Quat.IDENTITY, size: math.Vec3.splat(1.0) })
+    }
+    move result
+}
+
+priv fn hierarchy(r: Armature, local: Vec<Posture>) -> Vec<Posture> {
+    let world: Vec<Posture> = []
+    for i in 0..r.joints.len() {
+        let p = local[i]
+        if i == 0 { world.push(p) } else {
+            let base = world[r.joints[i].parent]
+            world.push(Posture {
+                pos: base.pos.add(base.rot.mul_vec3(p.pos.mul(base.size))),
+                rot: base.rot.mul(p.rot).normalize_or_identity(),
+                size: base.size.mul(p.size)
+            })
+        }
+    }
+    move world
+}
+
+priv fn radians(degrees: f32) -> f32 { degrees * (std.f32.PI / 180.0) }
+
+priv fn angles(x: f32, y: f32, z: f32) -> math.Quat {
+    math.Quat.from_euler(.Zyx, radians(z), radians(y), radians(x)).normalize_or_identity()
+}
+
+priv fn tilt(r: Armature, mut p: Vec<Posture>, name: str, x: f32, y: f32, z: f32) {
+    if joint_index(r, name) is .Some(i) { p[i].rot = angles(x, y, z) }
+}
+
+priv fn clamped_acos(v: f32) -> f32 {
+    std.f32.acos(std.num.max(-1.0, std.num.min(1.0, v)))
+}
+
+// Sagittal two-link IK. Solve for the moving ankle and counter-rotate the
+// foot, keeping the sole level throughout the load-bearing part of each step.
+priv fn stride(r: Armature, mut p: Vec<Posture>, side: str, phase: f32, amount: f32, drop: f32, sway: f32, run: bool) {
+    let .Some(thigh) = joint_index(r, "Thigh$side") else { return }
+    let .Some(shin) = joint_index(r, "Shin$side") else { return }
+    let .Some(foot) = joint_index(r, "Foot$side") else { return }
+    let a = p[shin].pos
+    let b = p[foot].pos
+    let upper = std.f32.sqrt(a.y * a.y + a.z * a.z)
+    let lower = std.f32.sqrt(b.y * b.y + b.z * b.z)
+    if upper < 0.00001 || lower < 0.00001 { return }
+    let length = upper + lower
+    // Constant belt speed in stance. The cubic return matches that speed
+    // and its sign at both ends. A run has two brief flights per cycle.
+    let support: f32 = if run { 0.36 } else { 0.50 }
+    let t = phase - (0.25 - support * 0.5)
+    t -= t.floor()
+    let u = std.num.max(0.0, (t - support) / (1.0 - support))
+    let travel = if t <= support { 1.0 - 2.0 * t / support } else {
+        -1.0 + 2.0 * (smooth_unit(u) - ((1.0 - support) / support) * u * (1.0 - u) * (1.0 - 2.0 * u))
+    }
+    let forward = length * amount * travel * (if run { 0.39 } else { 0.31 })
+    let airborne = std.f32.sin(std.f32.PI * u)
+    let arc = airborne * airborne
+    let lift = length * amount * arc * (if run { 0.42 } else { 0.18 })
+    p[thigh].pos.x -= sway * (1.0 - arc)
+    let y = std.num.max(0.08 * length, -a.y - b.y - drop - lift)
+    let d = std.f32.sqrt(y * y + forward * forward)
+    let hip = -std.f32.atan(forward / y) - clamped_acos((upper * upper + d * d - lower * lower) / (2.0 * d * upper))
+    let knee = std.f32.PI - clamped_acos((upper * upper + lower * lower - d * d) / (2.0 * upper * lower))
+    let base_a = std.f32.atan(a.z / std.num.max(-a.y, 0.00001))
+    let base_b = std.f32.atan(b.z / std.num.max(-b.y, 0.00001))
+    p[thigh].rot = math.Quat.from_rotation_x(hip + base_a)
+    p[shin].rot = math.Quat.from_rotation_x(knee - base_a + base_b)
+    p[foot].rot = math.Quat.from_rotation_x(-hip - knee - base_b + 0.24 * amount * arc)
+}
+
+priv fn leg_span(r: Armature) -> f32 {
+    if joint_index(r, "Thigh.L") is .Some(a) {
+        if joint_index(r, "Foot.L") is .Some(b) {
+            return std.num.max(0.001, r.joints[a].rest.y - r.joints[b].rest.y)
+        }
+    }
+    r.height * 0.36
+}
+
+priv fn apply_track(mut pose: Posture, t: MotionTrack, phase: f32, scale: f32) {
+    for j in 1..t.frames.len() {
+        let a = t.frames[j - 1]
+        let b = t.frames[j]
+        if phase > b[0] { continue }
+        let u = smooth_unit((phase - a[0]) / (b[0] - a[0]))
+        let values = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for k in 0..6 { values[k] = a[k + 1] + (b[k + 1] - a[k + 1]) * u }
+        pose.rot = pose.rot.mul(angles(values[0], values[1], values[2])).normalize_or_identity()
+        pose.pos = pose.pos.add(math.Vec3.new(values[3], -values[4], values[5]).scale(scale))
+        return
+    }
+}
+
+priv fn expression_pose(r: Armature, mut pose: Vec<Posture>, phase: f32, seconds: f32) {
+    // Hold a steady gaze in short, repeating gait cycles.
+    if seconds < 2.0 { return }
+    let x = std.f32.sin(phase * std.f32.TAU)
+    let y = std.f32.sin(phase * std.f32.TAU * 2.0)
+    let blink = 1.0 - smooth_unit(std.num.max(0.0, (phase - 0.68).abs() * seconds - 0.023) / 0.088)
+    for side in [".L", ".R"] {
+        if joint_index(r, "Eye$side") is .Some(i) {
+            pose[i].size.y = 1.0 - 0.955 * blink
+            pose[i].pos.z -= r.height * 0.045 * blink * blink
+        }
+        if joint_index(r, "Lid$side") is .Some(i) {
+            // The lash is a child of the eye. Counter the inherited squash
+            // so the closed eyelid keeps its curved outline and thickness.
+            let squash = 1.0 - 0.955 * blink
+            pose[i].size.y = (1.0 - 0.60 * blink) / squash
+            pose[i].pos.y += r.height * 0.005 * blink / squash
+            pose[i].pos.z += r.height * (0.045 * blink * blink + 0.010 * blink)
+        }
+        if joint_index(r, "Gaze$side") is .Some(i) {
+            pose[i].pos.x += r.height * 0.0048 * x
+            pose[i].pos.y += r.height * 0.0018 * y
+            pose[i].pos.z -= r.height * 0.003 * blink
+        }
+        if joint_index(r, "Glint$side") is .Some(i) {
+            pose[i].size = math.Vec3.splat((1.0 + y * 0.13) * (1.0 - blink * 0.97))
+        }
+        if joint_index(r, "Brow$side") is .Some(i) { pose[i].pos.y += r.height * 0.004 * y }
+    }
+    if joint_index(r, "Mouth") is .Some(i) {
+        pose[i].size.x = 1.0 + x * 0.15
+        pose[i].size.y = 1.0 + 0.3 * y
+    }
+}
+
+priv fn performance(r: Armature, clip: ClipSpec, phase: f32) -> Vec<Posture> {
+    let p = rest_pose(r)
+    let a = clip.intensity
+    let angle = phase * std.f32.TAU
+    let (sn, cs) = std.f32.sin_cos(angle)
+    if clip.style == "walk" || clip.style == "run" {
+        let running = clip.style == "run"
+        let pitch: f32 = if running { 12.0 } else { 3.0 }
+        let drive: f32 = if running { 41.0 } else { 27.0 }
+        let bend: f32 = if running { 55.0 } else { 13.0 }
+        let reach: f32 = if running { 0.39 } else { 0.31 }
+        let span = leg_span(r)
+        let reach_sq = std.num.min(0.79, a * a * reach * reach)
+        let drop = if running {
+            span * (1.0 - std.f32.sqrt(1.0 - reach_sq) + (0.014 + 0.060 * sn * sn) * a)
+        } else {
+            span * (1.0 - std.f32.sqrt(1.0 - reach_sq * cs * cs) + 0.015 * a)
+        }
+        let sway = span * 0.041 * sn * a
+        p[0].pos = p[0].pos.add(math.Vec3.new(sway, -drop, 0.0))
+        stride(r, mut p, ".L", phase, a, drop, sway, running)
+        stride(r, mut p, ".R", phase + 0.5, a, drop, sway, running)
+        tilt(r, mut p, "Spine", pitch * a, -8.0 * cs * a, -2.1 * sn * a)
+        tilt(r, mut p, "Head", -pitch * a * 0.8, 6.0 * cs * a, sn * a)
+        for side in [".L", ".R"] {
+            let sign: f32 = if side == ".L" { 1.0 } else { -1.0 }
+            tilt(r, mut p, "UpperArm$side", (drive * cs * sign - pitch) * a, 0.0, -sign * 9.0)
+            tilt(r, mut p, "Forearm$side", -(bend - 8.0 * sign * cs) * a, 0.0, 0.0)
+        }
+    } else if clip.style == "idle" {
+        tilt(r, mut p, "Spine", 1.8 * sn * a, 3.0 * sn * a, -2.0 * cs * a)
+        tilt(r, mut p, "Head", 3.0 * cs * a, 8.0 * sn * a, 4.0 * sn * a)
+        tilt(r, mut p, "UpperArm.L", 4.0 * sn * a, 0.0, 3.0 * cs * a)
+        tilt(r, mut p, "UpperArm.R", -4.0 * sn * a, 0.0, -3.0 * cs * a)
+        if joint_index(r, "Chest") is .Some(i) { p[i].pos.y += sn * a * r.height * 0.003 }
+    }
+    if clip.style != "custom" { expression_pose(r, mut p, phase, clip.seconds) }
+    for track in clip.tracks {
+        if joint_index(r, track.joint) is .Some(i) { apply_track(mut p[i], track, phase, r.scale) }
+    }
+    move p
+}

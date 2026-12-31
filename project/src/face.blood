@@ -1,0 +1,46 @@
+namespace bloodmodel
+
+// Local coordinates keep the shading attached to the moving eye layers.
+// Preserve the recipe palette and leave projected artwork untouched.
+priv fn face_color(name: str, base: math.Vec3, x: f32, y: f32) -> math.Vec3 {
+    let radius = std.f32.sqrt(x * x + y * y)
+    let edge = smooth_unit((radius - 0.58) * 2.5)
+    let lower = smooth_unit(0.55 - 0.63 * y)
+    if name == "Head" || name.starts_with("Cheek") {
+        let tint = lower * (0.04 + edge * 0.13)
+        return base.mul(math.Vec3.new(1.0, 1.0 - tint, 1.0 - 0.77 * tint))
+    }
+    if name.starts_with("Eye white") {
+        let shade = 0.10 * edge + 0.16 * (1.0 - lower)
+        return base.mul(math.Vec3.new(1.0 - shade, 1.0 - shade, 1.0 - 0.55 * shade))
+    }
+    // Use the angle modulo pi so there is no discontinuity on the vertical axis.
+    let angle = std.f32.atan(y / (if x.abs() < 0.00001 { 0.00001 } else { x }))
+    let fibers = std.f32.sin(16.0 * angle + radius * 3.0)
+    let value = (0.58 + lower * (0.56 + 0.09 * fibers)) * (1.0 - 0.41 * edge)
+    base.scale(value).add(math.Vec3.new(23.0, 16.0, 9.0).scale(lower)).min(math.Vec3.splat(255.0))
+}
+
+priv fn shade_face(mut scene: Scene) {
+    for p in mut scene.parts {
+        let n = p.name
+        let iris = (n == "Eye iris" || n.starts_with("Eye iris ") || n.starts_with("Amber iris")) &&
+            !n.starts_with("Eye iris rim")
+        let eye = iris || n.starts_with("Eye white")
+        if eye || n.starts_with("Eye glint") || n.starts_with("Eye pupil") { p.roughness = 0.22 }
+        if !p.uv.is_empty() || !(eye || n == "Head" || n.starts_with("Cheek")) { continue }
+        let lo = p.points[0]
+        let hi = lo
+        for v in p.points {
+            lo = lo.min(v)
+            hi = hi.max(v)
+        }
+        let center = lo.add(hi).scale(0.5)
+        let span = hi.sub(center).max(math.Vec3.splat(0.000001))
+        let base = math.Vec3.new((p.color / 65536).to_f32(), ((p.color / 256) % 256).to_f32(), (p.color % 256).to_f32())
+        for v in p.points {
+            let q = v.sub(center)
+            p.colors.push(face_color(n, base, q.x / span.x, q.y / span.y))
+        }
+    }
+}

@@ -29,6 +29,7 @@ pub struct Part {
     metal: f32 = 0.0
     points: Vec<math.Vec3> = []
     uv: Vec<math.Vec2> = []
+    colors: Vec<math.Vec3> = []
     baked_normals: Vec<math.Vec3> = []
     indices: Vec<u64> = []
 }
@@ -47,6 +48,7 @@ pub fn Part.quad(mut p: Part, a: u64, b: u64, c: u64, d: u64) {
 pub fn Part.valid(p: Part) -> bool {
     if p.points.is_empty() || p.indices.is_empty() || p.indices.len() % 3 != 0 { return false }
     if !p.uv.is_empty() && p.uv.len() != p.points.len() { return false }
+    if !p.colors.is_empty() && p.colors.len() != p.points.len() { return false }
     for v in p.points { if !v.is_finite() { return false } }
     for i in p.indices { if i >= p.points.len() { return false } }
     for n in p.normals() { if !n.is_finite() || n.length_sq() < 0.99 { return false } }

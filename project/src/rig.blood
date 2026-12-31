@@ -1,0 +1,263 @@
+namespace bloodmodel
+
+// All pivots and collider centres use the same picture coordinates as a recipe.
+// The pivot list is parent first. A bind transform has translation only.
+@derive(std.Json)
+pub struct PivotSpec {
+    name: str
+    parent: str
+    at: Vec<f32>
+    kind: str
+}
+
+@derive(std.Json)
+pub struct BindSpec {
+    parts: Vec<str>
+    joints: Vec<str>
+    mode: str
+    width: f32
+}
+
+@derive(std.Json)
+pub struct BallSpec {
+    joint: str
+    at: Vec<f32>
+    radius: f32
+}
+
+@derive(std.Json)
+pub struct MotionTrack {
+    joint: str
+    frames: Vec<Vec<f32>>
+}
+
+@derive(std.Json)
+pub struct ClipSpec {
+    name: str
+    style: str
+    seconds: f32
+    intensity: f32
+    wind: f32
+    tracks: Vec<MotionTrack>
+}
+
+@derive(std.Json)
+pub struct RigSpec {
+    joints: Vec<PivotSpec>
+    bindings: Vec<BindSpec>
+    links: Vec<Vec<str>>
+    colliders: Vec<BallSpec>
+    clips: Vec<ClipSpec>
+}
+
+priv struct Joint {
+    name: str
+    parent: u64
+    rest: math.Vec3
+    kind: str
+}
+
+@derive(Copy)
+priv struct Influence {
+    ids: [u64; 4]
+    weights: [f32; 4]
+}
+
+@derive(Copy)
+priv struct DistanceLink {
+    a: u64
+    b: u64
+    length: f32
+    stiffness: f32
+}
+
+@derive(Copy)
+priv struct Collider {
+    joint: u64
+    offset: math.Vec3
+    radius: f32
+}
+
+priv struct Armature {
+    joints: Vec<Joint> = []
+    skin: Vec<Vec<Influence>> = []
+    links: Vec<DistanceLink> = []
+    balls: Vec<Collider> = []
+    clips: Vec<ClipSpec> = []
+    scale: f32 = 1.0
+    height: f32 = 1.0
+}
+
+priv fn joint_index(r: Armature, name: str) -> Option<u64> {
+    for i in 0..r.joints.len() {
+        if r.joints[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+priv fn smooth_unit(x: f32) -> f32 {
+    let t = std.num.max(0.0, std.num.min(1.0, x))
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn rigid(id: u64) -> Influence {
+    Influence { ids: [id, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }
+}
+
+// Blend between the adjacent bones across a joint, or neighboring particles
+// along a ribbon. The width parameter is the half-width of a joint transition.
+priv fn chain_weight(r: Armature, ids: Vec<u64>, v: math.Vec3, width: f32, ribbon: bool) -> Influence {
+    for j in 1..ids.len() {
+        let a = r.joints[ids[j - 1]].rest
+        let b = r.joints[ids[j]].rest
+        let d = b.sub(a)
+        let len = std.f32.sqrt(d.length_sq())
+        let along = v.sub(a).dot(d) / len
+        let t = if ribbon { std.num.min(1.0, std.num.max(0.0, along / len)) }
+            else { smooth_unit(0.5 + (along - len) / (2.0 * width)) }
+        if t <= 0.0 { return rigid(ids[j - 1]) }
+        if t < 1.0 {
+            return Influence { ids: [ids[j - 1], ids[j], 0, 0], weights: [1.0 - t, t, 0.0, 0.0] }
+        }
+    }
+    rigid(ids[ids.len() - 1])
+}
+
+// A smoothly weighted neighborhood keeps garment panels and their trim
+// together. Compute weights after the UV splits, using position only.
+priv fn field_weight(r: Armature, ids: Vec<u64>, v: math.Vec3, width: f32) -> Influence {
+    let out = Influence { ids: [0, 0, 0, 0], weights: [0.0, 0.0, 0.0, 0.0] }
+    for idx in ids {
+        let d = v.sub(r.joints[idx].rest).length_sq() / (width * width)
+        let weight = 1.0 / ((1.0 + d) * (1.0 + d))
+        let id = idx
+        for j in 0..4 {
+            if weight > out.weights[j] {
+                let prev = out.weights[j]
+                let old = out.ids[j]
+                out.weights[j] = weight
+                out.ids[j] = id
+                weight = prev
+                id = old
+            }
+        }
+    }
+    let total = out.weights[0] + out.weights[1] + out.weights[2] + out.weights[3]
+    if total <= 0.0 { return rigid(ids[0]) }
+    for j in 0..4 { out.weights[j] /= total }
+    out
+}
+
+priv fn bind_piece(r: Armature, p: Part, rules: Vec<BindSpec>) -> Option<Vec<Influence>> {
+    let lo = p.points[0]
+    let hi = lo
+    for q in p.points {
+        lo = lo.min(q)
+        hi = hi.max(q)
+    }
+    let suffix = if (lo.x + hi.x) * 0.5 >= r.joints[0].rest.x { ".L" } else { ".R" }
+    for rule in rules {
+        let found = false
+        for label in rule.parts {
+            if label == "*" || p.name == label || p.name.starts_with("$label ") { found = true }
+        }
+        if !found { continue }
+        let ids: Vec<u64> = []
+        for name in rule.joints {
+            let id = joint_index(r, name) ?? (joint_index(r, "$name$suffix") ?? r.joints.len())
+            if id == r.joints.len() { return .None }
+            for prev in ids {
+                if prev == id || r.joints[prev].rest.sub(r.joints[id].rest).length_sq() < 1.0e-16 { return .None }
+            }
+            ids.push(id)
+        }
+        if ids.is_empty() || ids.len() > 96 || !rule.width.is_finite() || rule.width <= 0.0 { return .None }
+        let width = rule.width * r.scale
+        let weights: Vec<Influence> = []
+        for v in p.points {
+            let w = match rule.mode {
+                "rigid" => rigid(ids[0]),
+                "bones" => chain_weight(r, ids, v, width, false),
+                "ribbon" => chain_weight(r, ids, v, width, true),
+                "field" => field_weight(r, ids, v, width),
+                _ => return .None,
+            }
+            weights.push(w)
+        }
+        return .Some(move weights)
+    }
+    .None
+}
+
+priv fn pivot(s: Scene, at: Vec<f32>, ground: f32) -> Option<math.Vec3> {
+    if at.len() != 3 { return .None }
+    for f in at { if !f.is_finite() || f.abs() > 100000.0 { return .None } }
+    .Some(s.point(at[0], at[1], at[2]).sub(math.Vec3.Y.scale(ground)))
+}
+
+priv fn attach(mut rig: Armature, a: u64, b: u64, stiffness: f32) -> bool {
+    let len = std.f32.sqrt(rig.joints[a].rest.sub(rig.joints[b].rest).length_sq())
+    if len < 0.000001 { return false }
+    rig.links.push(DistanceLink { a, b, length: len, stiffness })
+    true
+}
+
+priv fn armature(s: Scene, file: str, ground: f32) -> Option<Armature> needs { std.sys.Stdio } {
+    let parsed = try std.json.decode<RigSpec>(file)
+    let .Ok(spec) = parsed else {
+        std.sys.Stdio.eprintln("Cannot parse rig. Check the fields against designs/lumi.rig.json.")
+        return .None
+    }
+    if spec.joints.is_empty() || spec.joints.len() > 192 || spec.clips.len() > 16 ||
+        spec.links.len() > 1024 || spec.colliders.len() > 64 { return .None }
+    let r = Armature { scale: s.scale, height: s.height * s.scale }
+    for j in spec.joints {
+        let i = r.joints.len()
+        if j.name.is_empty() || joint_index(r, j.name) is .Some(_) { return .None }
+        let .Some(rest) = pivot(s, j.at, ground) else { return .None }
+        let parent = joint_index(r, j.parent) ?? 0
+        if i == 0 {
+            if !j.parent.is_empty() || j.kind != "bone" { return .None }
+        } else if joint_index(r, j.parent) is .None { return .None }
+        if j.kind != "bone" && j.kind != "hair" && j.kind != "cloth" { return .None }
+        if i > 0 && j.kind == "bone" && r.joints[parent].kind != "bone" { return .None }
+        r.joints.push(Joint { name: j.name.clone(), parent, rest, kind: j.kind.clone() })
+        if j.kind != "bone" && !attach(mut r, parent, i, 0.98) { return .None }
+    }
+    for pair in spec.links {
+        if pair.len() != 2 { return .None }
+        let .Some(a) = joint_index(r, pair[0]) else { return .None }
+        let .Some(b) = joint_index(r, pair[1]) else { return .None }
+        if !attach(mut r, a, b, 0.56) { return .None }
+    }
+    for sphere in spec.colliders {
+        let .Some(joint) = joint_index(r, sphere.joint) else { return .None }
+        let .Some(at) = pivot(s, sphere.at, ground) else { return .None }
+        if r.joints[joint].kind != "bone" || !sphere.radius.is_finite() || sphere.radius <= 0.0 || sphere.radius > s.height { return .None }
+        let offset = at.sub(r.joints[joint].rest)
+        r.balls.push(Collider { joint, offset, radius: sphere.radius * s.scale })
+    }
+    for clip in spec.clips {
+        if !valid_clip(r, clip) { return .None }
+        if clip.style == "walk" || clip.style == "run" {
+            for side in [".L", ".R"] {
+                let .Some(a) = joint_index(r, "Thigh$side") else { return .None }
+                let .Some(b) = joint_index(r, "Shin$side") else { return .None }
+                let .Some(c) = joint_index(r, "Foot$side") else { return .None }
+                if r.joints[a].parent != 0 || r.joints[b].parent != a || r.joints[c].parent != b ||
+                    r.joints[c].kind != "bone" || r.joints[a].rest.y <= r.joints[b].rest.y ||
+                    r.joints[b].rest.y <= r.joints[c].rest.y { return .None }
+            }
+        }
+        for other in r.clips { if clip.name == other.name { return .None } }
+        r.clips.push(clip.clone())
+    }
+    for p in s.parts {
+        let .Some(influence) = bind_piece(r, p, spec.bindings) else {
+            std.sys.Stdio.eprintln("Invalid skin rule or unbound part: ${p.name}")
+            return .None
+        }
+        r.skin.push(move influence)
+    }
+    .Some(move r)
+}

@@ -2,15 +2,17 @@ namespace bloodmodel
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, image.Error } {
     let args = std.os.args()
-    if args.len() < 3 || (args.len() > 5 && args.len() != 10) {
-        std.sys.Stdio.eprintln("Usage: bloodmodel <reference> <design|auto> <output-stem> [study|measure|fit] [mask] [side back texture side-mask back-mask]")
+    let has_rig = args.len() >= 5 && args[args.len() - 2] == "--rig"
+    let argc = if has_rig { args.len() - 2 } else { args.len() }
+    if argc < 3 || (argc > 5 && argc != 10) {
+        std.sys.Stdio.eprintln("Usage: bloodmodel <reference> <design|auto> <output-stem> [study|measure|fit] [mask] [side back texture side-mask back-mask] [--rig rig.json]")
         return 2
     }
     let bytes = std.sys.Fs.read(args[0])?
     let pic = image.decode(bytes, image.Caps { max_pixels: 24000000 })?
     let stem = args[2]
-    let mode = if args.len() >= 4 { args[3] } else { "" }
-    let mask_path = if args.len() >= 5 && args[4] != "-" { args[4] } else { "" }
+    let mode = if argc >= 4 { args[3] } else { "" }
+    let mask_path = if argc >= 5 && args[4] != "-" { args[4] } else { "" }
     if mode == "pixels" {
         // Local bridge for the optional pose estimator. Header is little-endian.
         let data = std.bytes.Bytes.new()
@@ -61,7 +63,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         count += p.indices.len() / 3
     }
     let atlas = image.Image { w: 0, h: 0, pixels: [] }
-    if args.len() == 10 {
+    if argc == 10 {
         if args[1] == "auto" {
             std.sys.Stdio.eprintln("Use a recipe or Blood design for multiple views and texture baking.")
             return 2
@@ -91,7 +93,20 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     for p in mut scene.parts {
         for v in mut p.points { v.y -= floor }
     }
-    let data = scene.glb()
+    let data = if has_rig {
+        if args[1] == "auto" {
+            std.sys.Stdio.eprintln("Use a separate-part design for rigging.")
+            return 2
+        }
+        let source = std.sys.Fs.read_text(args[argc + 1])?
+        let .Some(rig) = armature(scene, source, floor) else {
+            std.sys.Stdio.eprintln("Invalid rig. Check joint order, part bindings, constraints and clip keys.")
+            return 2
+        }
+        std.sys.Stdio.write_out("${rig.joints.len()} joints   ${rig.links.len()} constraints   ${rig.clips.len()} clips\n")?
+        shade_face(mut scene)
+        export_glb(scene, rig)
+    } else { scene.glb() }
     let sheet = if atlas.w > 0 { scene.preview(atlas)? } else { scene.preview(pic)? }
     std.sys.Fs.write_atomic("$stem.png", sheet)?
     std.sys.Fs.write_atomic("$stem.glb", data)?

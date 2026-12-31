@@ -1,0 +1,78 @@
+namespace bloodmodel
+
+priv fn test_rig() -> Armature {
+    let r = Armature { height: 2.0 }
+    r.joints.push(Joint { name: "Hips", parent: 0, rest: math.Vec3.Y, kind: "bone" })
+    r.joints.push(Joint { name: "Thigh.L", parent: 0, rest: math.Vec3.Y, kind: "bone" })
+    r.joints.push(Joint { name: "Shin.L", parent: 1, rest: math.Vec3.Y.scale(0.5), kind: "bone" })
+    r.joints.push(Joint { name: "Foot.L", parent: 2, rest: math.Vec3.ZERO, kind: "bone" })
+    r.joints.push(Joint { name: "Eye.L", parent: 0, rest: math.Vec3.Y.scale(1.5), kind: "bone" })
+    move r
+}
+
+priv fn test_clip() -> ClipSpec {
+    ClipSpec { name: "example", style: "walk", seconds: 1.0, intensity: 1.0, wind: 0.0, tracks: [] }
+}
+
+test "joint transition and garment weights are normalized" {
+    let r = test_rig()
+    let v = math.Vec3.Y.scale(0.5)
+    let w = chain_weight(r, [1, 2, 3], v, 0.1, false)
+    assert w.ids[0] == 1 && w.ids[1] == 2 && w.weights[1] == 0.5
+    let f = field_weight(r, [1, 2, 3, 4], v, 0.4)
+    assert f.ids[0] == 2
+    assert (f.weights[0] + f.weights[1] + f.weights[2] + f.weights[3] - 1.0).abs() < 0.00001
+}
+
+test "walking plants the sole and lifts it for the return" {
+    let r = test_rig()
+    let c = test_clip()
+    for k in 0..16 {
+        let p = hierarchy(r, performance(r, c, k.to_f32() / 30.0))
+        assert p[3].pos.y.abs() < 0.0001
+        assert p[3].rot.x.abs() < 0.0001
+    }
+    let swing = hierarchy(r, performance(r, c, 0.75))
+    assert swing[3].pos.y > 0.15
+}
+
+test "moving hair respects a pinned root and sphere exclusion" {
+    let r = test_rig()
+    r.joints.push(Joint { name: "Tip", parent: 0, rest: math.Vec3.Y.scale(0.75), kind: "hair" })
+    assert attach(mut r, 0, 5, 0.98)
+    let world = hierarchy(r, rest_pose(r))
+    let sim = start_motion(world)
+    for k in 0..120 { simulate(mut sim, r, world, 1.0 / 120.0, 3.0) }
+    assert sim.position[5].z < -0.01
+    assert sim.position[0].sub(math.Vec3.Y).length() < 0.000001
+    assert (sim.position[5].sub(sim.position[0]).length() - 0.25).abs() < 0.0001
+    let center = sim.position[5]
+    r.balls.push(Collider { joint: 0, offset: center.sub(math.Vec3.Y), radius: 0.05 })
+    simulate(mut sim, r, world, 1.0 / 120.0, 3.0)
+    assert sim.position[5].sub(center).length() > 0.04999
+}
+
+test "loop keys must close and blinks leave invertible transforms" {
+    let r = test_rig()
+    let c = test_clip()
+    c.style = "idle"
+    c.seconds = 3.0
+    assert valid_clip(r, c)
+    let blink = performance(r, c, 0.68)
+    assert blink[4].size.y > 0.0 && blink[4].size.y < 0.05
+    c.tracks.push(MotionTrack { joint: "Eye.L", frames: [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ] })
+    assert !valid_clip(r, c)
+}
+
+test "eye shading follows the local shape" {
+    let s = canvas(sample_image(true), 1.0)
+    s.oval("Eye iris", 0x553322, 12.0, 10.0, 0.0, 5.0, 6.0, 4.0)
+    shade_face(mut s)
+    let p = s.parts[0]
+    assert p.valid() && p.colors.len() == p.points.len()
+    let base = math.Vec3.splat(80.0)
+    assert face_color(p.name, base, 0.0, 0.6).x < face_color(p.name, base, 0.0, -0.6).x
+}

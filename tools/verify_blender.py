@@ -10,7 +10,10 @@ def verify(path):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     status = bpy.ops.import_scene.gltf(filepath=str(path), merge_vertices=True)
     assert status == {'FINISHED'}, status
-    objects = [o for o in bpy.context.scene.objects if o.type == 'MESH']
+    rigs = [o for o in bpy.context.scene.objects if o.type == 'ARMATURE']
+    # Blender adds meshes of its own as bone widgets during glTF import.
+    widgets = {b.custom_shape for rig in rigs for b in rig.pose.bones if b.custom_shape}
+    objects = [o for o in bpy.context.scene.objects if o.type == 'MESH' and o not in widgets]
     assert objects, "No meshes"
     triangles = 0
     for obj in objects:
@@ -28,6 +31,20 @@ def verify(path):
         assert bm.calc_volume(signed=True) > 0, obj.name
         triangles += len(bm.faces)
         bm.free()
+    for rig in rigs:
+        bound = [o for o in objects if o.find_armature() == rig]
+        assert bound and all(o.vertex_groups for o in bound)
+        anim = rig.animation_data
+        tracks = list(anim.nla_tracks) if anim else []
+        print(f"PASS {len(rig.data.bones)} bones | {len(bound)} skinned meshes | {len(tracks)} clips")
+        for track in tracks:
+            anim.action = track.strips[0].action
+            first, last = anim.action.frame_range
+            bpy.context.scene.frame_set(round(first + 0.37 * (last - first)))
+            deps = bpy.context.evaluated_depsgraph_get()
+            for obj in bound:
+                mesh = obj.evaluated_get(deps).data
+                assert all(math.isfinite(x) for v in mesh.vertices for x in v.co), (obj.name, track.name)
     if any(o.data.uv_layers for o in objects):
         textures = [node.image for mat in bpy.data.materials if mat.use_nodes
                     for node in mat.node_tree.nodes if node.type == 'TEX_IMAGE' and node.image]

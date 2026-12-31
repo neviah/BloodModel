@@ -47,6 +47,10 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
                 if z <= sheet.depth[pixel] { continue }
                 sheet.depth[pixel] = z
                 let tint = p.color
+                if !p.colors.is_empty() {
+                    let rgb = p.colors[ia].scale(wa).add(p.colors[ib].scale(wb)).add(p.colors[ic].scale(wc))
+                    tint = rgb.x.to_u32() * 65536 + rgb.y.to_u32() * 256 + rgb.z.to_u32()
+                }
                 if !p.uv.is_empty() {
                     let uv = p.uv[ia].scale(wa).add(p.uv[ib].scale(wb)).add(p.uv[ic].scale(wc))
                     let tx = std.num.min(pic.w.to_u64() - 1, (uv.x * pic.w.to_f32()).to_u64())

@@ -1,0 +1,93 @@
+namespace bloodmodel
+
+// glTF stores an additional copy of a vertex at each UV boundary. The skin
+// follows the final vertex order. Indices reference the skin's joint list.
+priv fn gltf_skin_channels(mut w: Writer, weights: Vec<Influence>) -> str {
+    let start = w.data.len()
+    for row in weights {
+        for k in 0..4 { w.data.push_byte(row.ids[k].to_u8()) }
+    }
+    let view = gltf_view_since(mut w, start, false)
+    let joints = w.accessors.len()
+    w.accessors.push("{\"bufferView\":$view,\"componentType\":5121,\"count\":${weights.len()},\"type\":\"VEC4\"}")
+    start = w.data.len()
+    for row in weights {
+        for k in 0..4 { w.data.push_u32_le(row.weights[k].to_bits()) }
+    }
+    let values = gltf_attribute(mut w, start, weights.len(), "VEC4", "")
+    ",\"JOINTS_0\":$joints,\"WEIGHTS_0\":$values"
+}
+
+priv fn gltf_skeleton(mut w: Writer, rig: Armature) -> str {
+    let first = w.nodes.len()
+    w.roots.push("$first")
+    let ids: Vec<str> = []
+    let start = w.data.len()
+    for i in 0..rig.joints.len() {
+        let joint = rig.joints[i]
+        let children: Vec<str> = []
+        for j in (i + 1)..rig.joints.len() {
+            if rig.joints[j].parent == i { children.push("${first + j}") }
+        }
+        let child = if children.is_empty() { "" } else { ",\"children\":${array(children)}" }
+        let pos = triple(joint_offset(rig, i))
+        w.nodes.push("{\"name\":${std.json.encode(joint.name)},\"translation\":$pos$child}")
+        ids.push("${first + i}")
+        // Inverse bind in column-major order. All rest axes are world aligned.
+        for axis in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z] {
+            gltf_xyz(mut w, axis)
+            w.data.push_u32_le(0)
+        }
+        gltf_xyz(mut w, joint.rest.neg())
+        w.data.push_u32_le(1.0f32.to_bits())
+    }
+    let inv = gltf_attribute(mut w, start, ids.len(), "MAT4", "")
+    ",\"skins\":[{\"name\":\"BloodModel\",\"joints\":${array(ids)},\"skeleton\":$first,\"inverseBindMatrices\":$inv}]"
+}
+
+priv fn varies(p: Posture, bind: Posture, mode: u64) -> bool {
+    if mode == 0 { return p.pos.sub(bind.pos).length_sq() > 1.0e-16 }
+    if mode == 1 { return p.rot.x.abs() + p.rot.y.abs() + p.rot.z.abs() > 1.0e-7 }
+    p.size.sub(bind.size).length_sq() > 1.0e-12
+}
+
+priv fn gltf_animation(mut w: Writer, r: Armature, c: ClipSpec, samples: Vec<Vec<Posture>>) -> str {
+    let first = w.meshes.len()
+    let n = samples.len()
+    let start = w.data.len()
+    for k in 0..n {
+        let t = c.seconds * (k.to_f32() / (n - 1).to_f32())
+        w.data.push_u32_le(t.to_bits())
+    }
+    let time = gltf_attribute(mut w, start, n, "TIME", ",\"min\":[0],\"max\":[${c.seconds}]")
+    let channels: Vec<str> = []
+    let samplers: Vec<str> = []
+    let bind = rest_pose(r)
+    for i in 0..r.joints.len() {
+        for mode in 0..3 {
+            let active = false
+            for p in samples { if varies(p[i], bind[i], mode) { active = true } }
+            if !active && !(i == 0 && mode == 0) { continue }
+            let path = if mode == 0 { "translation" } else if mode == 1 { "rotation" } else { "scale" }
+            let kind = if mode == 1 { "VEC4" } else { "VEC3" }
+            start = w.data.len()
+            let prev = math.Quat.IDENTITY
+            for p in samples {
+                let f = p[i]
+                if mode == 1 {
+                    let q = if prev.dot(f.rot) < 0.0 { f.rot.neg() } else { f.rot }
+                    gltf_xyz(mut w, math.Vec3.new(q.x, q.y, q.z))
+                    w.data.push_u32_le(q.w.to_bits())
+                    prev = q
+                } else {
+                    gltf_xyz(mut w, if mode == 0 { f.pos } else { f.size })
+                }
+            }
+            let data = gltf_attribute(mut w, start, n, kind, "")
+            let id = samplers.len()
+            samplers.push("{\"input\":$time,\"output\":$data,\"interpolation\":\"LINEAR\"}")
+            channels.push("{\"sampler\":$id,\"target\":{\"node\":${first + i},\"path\":\"$path\"}}")
+        }
+    }
+    "{\"name\":${std.json.encode(c.name)},\"channels\":${array(channels)},\"samplers\":${array(samplers)}}"
+}
