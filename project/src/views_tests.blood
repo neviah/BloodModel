@@ -1,0 +1,39 @@
+namespace bloodmodel
+
+test "profile calibration uses depth, and back reverses X" {
+    let v = math.Vec3.new(2.0, 3.0, 4.0)
+    assert turn(v, 1).x == -4.0 && turn(v, 1).z == 2.0
+    assert turn(v, 2).x == -2.0 && turn(v, 2).z == -4.0
+    let pic = sample_image(true)
+    let s = canvas(pic, 1.2)
+    s.oval("body", 0x0c6e78, 12.0, 12.5, 0.0, 8.0, 6.5, 5.5)
+    let shots: Vec<Shot> = []
+    for axis in 0..3 {
+        let grid = grid_for(pic, 1024.0)
+        assert segment(mut grid, pic, 675.0, false)
+        let cam = camera(s, grid, axis)
+        shots.push(Shot { cam, grid: move grid, photo: pic.clone(), stem: "test" })
+    }
+    let log = solve(mut s, shots, true)
+    assert log.axes.len() == 3
+    assert log.final_mean > log.initial_mean && log.after[1] > log.before[1]
+    let count = s.parts[0].indices.len()
+    let image_map = bake(mut s, mut shots)?
+    assert image_map.w >= 512 && !s.texture.is_empty()
+    assert s.parts[0].valid() && s.parts[0].indices.len() == count
+    for uv in s.parts[0].uv { assert uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 }
+}
+
+test "baking keeps fine detail but suppresses unrelated high contrast colours" {
+    assert transfer(0x131415, 0x202020) == 0x202020
+    assert transfer(0x131415, 0xffffff) == 0x131415
+}
+
+test "wrapped spline ends make closed rings" {
+    let rows = spline_grid([
+        [5.0, 1.0, 0.0, 0.0, 1.0, 5.0, -5.0, 1.0, 0.0, 0.0, 1.0, -5.0],
+        [6.0, 9.0, 0.0, 0.0, 9.0, 6.0, -6.0, 9.0, 0.0, 0.0, 9.0, -6.0]], false)
+    let s = canvas(sample_image(true), 1.0)
+    assert s.surface("shell", 0xaaaaaa, rows, false)
+    assert s.parts[0].points.len() == 50 && s.parts[0].valid()
+}

@@ -1,0 +1,172 @@
+namespace bloodmodel
+
+// Author in reference pixels, depth towards the viewer. Store metres, Y up, front +Z.
+pub struct Scene {
+    width: f32
+    height: f32
+    scale: f32
+    parts: Vec<Part> = []
+    texture: Vec<u8> = []
+}
+
+pub fn canvas(pic: image.Image, metres: f32) -> Scene {
+    Scene { width: pic.w.to_f32(), height: pic.h.to_f32(), scale: metres / pic.h.to_f32() }
+}
+
+pub fn Scene.point(s: Scene, x: f32, y: f32, z: f32) -> math.Vec3 {
+    math.Vec3.new(x - s.width * 0.5, s.height - y, z).scale(s.scale)
+}
+
+pub fn swatch(pic: image.Image, x: u64, y: u64) -> u32 {
+    let i = (y * pic.w.to_u64() + x) * 4
+    pic.pixels[i].to_u32() * 65536 + pic.pixels[i + 1].to_u32() * 256 + pic.pixels[i + 2].to_u32()
+}
+
+pub struct Part {
+    name: str
+    color: u32
+    roughness: f32 = 0.78
+    metal: f32 = 0.0
+    points: Vec<math.Vec3> = []
+    uv: Vec<math.Vec2> = []
+    baked_normals: Vec<math.Vec3> = []
+    indices: Vec<u64> = []
+}
+
+pub fn Part.tri(mut p: Part, a: u64, b: u64, c: u64) {
+    p.indices.push(a)
+    p.indices.push(b)
+    p.indices.push(c)
+}
+
+pub fn Part.quad(mut p: Part, a: u64, b: u64, c: u64, d: u64) {
+    p.tri(a, b, c)
+    p.tri(a, c, d)
+}
+
+pub fn Part.valid(p: Part) -> bool {
+    if p.points.is_empty() || p.indices.is_empty() || p.indices.len() % 3 != 0 { return false }
+    if !p.uv.is_empty() && p.uv.len() != p.points.len() { return false }
+    for v in p.points { if !v.is_finite() { return false } }
+    for i in p.indices { if i >= p.points.len() { return false } }
+    for n in p.normals() { if !n.is_finite() || n.length_sq() < 0.99 { return false } }
+    true
+}
+
+pub fn Part.normals(p: Part) -> Vec<math.Vec3> {
+    if !p.baked_normals.is_empty() { return p.baked_normals.clone() }
+    let result = Vec.filled(p.points.len(), math.Vec3.ZERO)
+    for i in 0..(p.indices.len() / 3) {
+        let a = p.indices[i * 3]
+        let b = p.indices[i * 3 + 1]
+        let c = p.indices[i * 3 + 2]
+        let n = p.points[b].sub(p.points[a]).cross(p.points[c].sub(p.points[a]))
+        result[a] = result[a].add(n)
+        result[b] = result[b].add(n)
+        result[c] = result[c].add(n)
+    }
+    for n in mut result { n = n.normalize_or_zero() }
+    result
+}
+
+// Every strip uses rings in path order, with tangent = u cross v.
+priv fn Part.ring(mut p: Part, center: math.Vec3, u: math.Vec3, v: math.Vec3, sides: u64) {
+    let first = p.points.len()
+    for i in 0..sides {
+        let (sn, cs) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / sides.to_f32())
+        p.points.push(center.add(u.scale(cs)).add(v.scale(sn)))
+        if first >= sides {
+            let a = first + i
+            let b = first + (i + 1) % sides
+            p.quad(a - sides, b - sides, b, a)
+        }
+    }
+}
+
+pub fn Part.close(mut p: Part, start: math.Vec3, end: math.Vec3, sides: u64) {
+    let n = p.points.len()
+    p.points.push(start)
+    p.points.push(end)
+    for i in 0..sides {
+        let j = (i + 1) % sides
+        p.tri(n, j, i)
+        p.tri(n + 1, n - sides + i, n - sides + j)
+    }
+}
+
+pub fn Scene.oval(mut s: Scene, name: str, color: u32, x: f32, y: f32, z: f32, rx: f32, ry: f32, rz: f32) {
+    let p = Part { name: name.clone(), color }
+    let origin = s.point(x, y, z)
+    let half = math.Vec3.Y.scale(ry * s.scale)
+    for i in 1..16 {
+        let (r, h) = std.f32.sin_cos(std.f32.PI * i.to_f32() / 16.0)
+        p.ring(origin.add(half.scale(h)), math.Vec3.X.scale(rx * r * s.scale),
+            math.Vec3.Z.scale(rz * r * s.scale), 32)
+    }
+    p.close(origin.add(half), origin.sub(half), 32)
+    s.parts.push(move p)
+}
+
+@derive(Copy)
+pub struct Row { x: f32, y: f32, z: f32, rx: f32, rz: f32 }
+
+pub fn row(x: f32, y: f32, z: f32, rx: f32, rz: f32) -> Row {
+    Row { x, y, z, rx, rz }
+}
+
+// Sections from top to bottom. Offset the centres to shape a sloping silhouette.
+pub fn Scene.loft(mut s: Scene, name: str, color: u32, rows: Vec<Row>) {
+    let p = Part { name: name.clone(), color }
+    for r in rows {
+        p.ring(s.point(r.x, r.y, r.z), math.Vec3.X.scale(r.rx * s.scale), math.Vec3.Z.scale(r.rz * s.scale), 40)
+    }
+    let a = rows[0]
+    let b = rows[rows.len() - 1]
+    p.close(s.point(a.x, a.y, a.z), s.point(b.x, b.y, b.z), 40)
+    s.parts.push(move p)
+}
+
+pub fn knot(x: f32, y: f32, z: f32, radius: f32) -> math.Vec4 {
+    math.Vec4.new(x, y, z, radius)
+}
+
+// Cubic centreline with a transported cross section. Useful for hair, trim and limbs.
+pub fn Scene.sweep(mut s: Scene, name: str, color: u32, path: Vec<math.Vec4>) {
+    let p = Part { name: name.clone(), color }
+    let centers: Vec<math.Vec3> = []
+    let radii: Vec<f32> = []
+    let last = path.len() - 1
+    for i in 0..last {
+        let a = path[if i == 0 { 0 } else { i - 1 }]
+        let b = path[i]
+        let c = path[i + 1]
+        let d = path[std.num.min(i + 2, last)]
+        let steps: u64 = if last == 1 { 1 } else { 6 }
+        for k in 0..steps {
+            let t = k.to_f32() / steps.to_f32()
+            let t2 = t * t
+            let t3 = t2 * t
+            let q = b.scale(2.0 * t3 - 3.0 * t2 + 1.0).add(c.scale(3.0 * t2 - 2.0 * t3))
+                .add(c.sub(a).scale(0.5 * (t3 - 2.0 * t2 + t))).add(d.sub(b).scale(0.5 * (t3 - t2)))
+            centers.push(s.point(q.x, q.y, q.z))
+            radii.push((b.w + (c.w - b.w) * t) * s.scale)
+        }
+    }
+    let end = path[last]
+    centers.push(s.point(end.x, end.y, end.z))
+    radii.push(end.w * s.scale)
+    let u = math.Vec3.X
+    let n = centers.len() - 1
+    for i in 0..=n {
+        let before = centers[if i == 0 { 0 } else { i - 1 }]
+        let axis = centers[std.num.min(i + 1, n)].sub(before).normalize_or_zero()
+        if axis.dot(u).abs() > 0.99 {
+            u = if axis.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.Z }
+        }
+        let v = axis.cross(u).normalize_or_zero()
+        u = v.cross(axis)
+        p.ring(centers[i], u.scale(radii[i]), v.scale(radii[i]), 16)
+    }
+    p.close(centers[0], centers[n], 16)
+    s.parts.push(move p)
+}

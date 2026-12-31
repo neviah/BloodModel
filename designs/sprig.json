@@ -1,0 +1,25 @@
+{
+  "width": 400,
+  "height": 480,
+  "metres": 0.6,
+  "parts": [
+    {"name":"Head", "kind":"oval", "paint":[200,160], "rows":[[200,195,0,135,90,95]]},
+    {"name":"Body", "kind":"oval", "paint":[200,365], "rows":[[200,332,0,104,91,82]]},
+    {"name":"Left hand", "kind":"oval", "paint":[94,320], "rows":[[94,320,10,32,43,40]]},
+    {"name":"Right hand", "kind":"oval", "paint":[306,330], "rows":[[306,320,10,32,43,40]]},
+    {"name":"Left foot", "kind":"oval", "paint":[140,430], "rows":[[143,415,12,43,31,48]]},
+    {"name":"Right foot", "kind":"oval", "paint":[260,430], "rows":[[257,415,12,43,31,48]]},
+    {"name":"Scarf", "kind":"oval", "paint":[133,289], "rows":[[200,279,0,108,33,86]]},
+    {"name":"Knot", "kind":"oval", "paint":[200,306], "rows":[[200,306,78,21,21,16]]},
+    {"name":"Tail", "kind":"loft", "paint":[313,283], "rows":[[303,267,-53,21,8],[310,285,-66,53,10],[314,297,-69,23,10],[351,324,-77,1,1]]},
+    {"name":"Left leaf", "kind":"sweep", "paint":[141,67], "rows":[[193,119,-9,7],[176,85,-8,13],[133,68,-4,22],[89,50,9,1]]},
+    {"name":"Right leaf", "kind":"sweep", "paint":[256,61], "rows":[[201,121,0,8],[222,82,3,14],[265,58,5,25],[315,27,-4,1]]},
+    {"name":"Left eye", "kind":"oval", "paint":[145,202], "rows":[[145,195,85,14,21,9]]},
+    {"name":"Right eye", "kind":"oval", "paint":[255,202], "rows":[[255,195,85,14,21,9]]},
+    {"name":"Left glint", "kind":"oval", "paint":[255,255,255], "rows":[[141,186,93,5,5,3]]},
+    {"name":"Right glint", "kind":"oval", "paint":[255,255,255], "rows":[[251,186,93,5,5,3]]},
+    {"name":"Left cheek", "kind":"oval", "paint":[121,225], "rows":[[121,225,69,16,8,9]]},
+    {"name":"Right cheek", "kind":"oval", "paint":[279,225], "rows":[[279,225,69,16,8,9]]},
+    {"name":"Smile", "kind":"sweep", "paint":[200,228], "rows":[[181,216,92,1],[200,229,88,4.5],[219,216,92,1]]}
+  ]
+}

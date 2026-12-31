@@ -1,0 +1,144 @@
+param(
+    [Parameter(Position=0)][string] $Image,
+    [Parameter(Position=1)][ValidatePattern('^[a-zA-Z][a-zA-Z0-9_-]*$')][string] $Design = 'auto',
+    [string] $Recipe,
+    [string] $Name,
+    [switch] $Study,
+    [switch] $SetupPose,
+    [switch] $Pose,
+    [switch] $Texture,
+    [string] $Side,
+    [string] $Back,
+    [string] $SideMask,
+    [string] $BackMask,
+    [switch] $Measure,
+    [switch] $Fit,
+    [string] $Mask,
+    [switch] $Setup,
+    [switch] $Build,
+    [switch] $Test
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$advanced = $Side -or $Back -or $Texture
+if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose) {
+    Write-Host 'Drop a PNG, JPEG or WebP on bloodmodel.cmd, or run'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png lumi'
+    Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json'
+    Write-Host '  .\bloodmodel.cmd references\sprig.png -Study'
+    Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json -Fit'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Fit -Texture'
+    Write-Host '  .\bloodmodel.cmd -SetupPose   (optional, requires Node.js 24)'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Pose'
+    Write-Host '  .\bloodmodel.cmd -Setup     (first source build)'
+    Write-Host '  .\bloodmodel.cmd -Test      (check sources and run tests)'
+    exit 0
+}
+if ($Image) {
+    $file = Get-Item -LiteralPath $Image
+    if ($file.PSIsContainer) { throw 'Expected a picture, received a directory.' }
+    if ([int]$Study.IsPresent + [int]$Measure.IsPresent + [int]$Fit.IsPresent -gt 1) { throw 'Choose one of -Study, -Measure or -Fit.' }
+    if (($Study -or $Pose) -and $advanced) { throw 'Run -Study or -Pose separately from the multi-view build.' }
+    if ($Pose -and ($Recipe -or $Study -or $Mask -or $Fit -or $Measure -or $Design -ne 'auto')) { throw 'Use -Pose with the picture and optional -Name only.' }
+    if (($SideMask -and !$Side) -or ($BackMask -and !$Back)) { throw 'Each mask needs its corresponding view.' }
+    if ($advanced -and !$Recipe -and $Design -eq 'auto') { throw 'Choose a recipe or compiled design for multi-view fitting and texture baking.' }
+    $options = @()
+    $inputs = @($file.FullName)
+    if ($advanced -and !$Measure -and !$Fit) { $Measure = $true }
+    if ($Study) { $options += 'study' }
+    if ($Measure) { $options += 'measure' }
+    if ($Fit) { $options += 'fit' }
+    if ($Mask) {
+        if (!$options.Count) { throw 'Use -Mask with -Study, -Measure or -Fit.' }
+        $matte = Get-Item -LiteralPath $Mask
+        if ($matte.PSIsContainer) { throw 'Expected a mask image.' }
+        $options += $matte.FullName
+        $inputs += $matte.FullName
+    } elseif ($advanced) { $options += '-' }
+    if ($advanced) {
+        foreach ($arg in @($Side,$Back,'textureFlag',$SideMask,$BackMask)) {
+            if ($arg -eq 'textureFlag') {
+                $options += $(if ($Texture) { 'on' } else { 'off' })
+            } elseif ($arg) {
+                $view = Get-Item -LiteralPath $arg
+                if ($view.PSIsContainer) { throw 'Expected an image file for each camera and mask.' }
+                $options += $view.FullName
+                $inputs += $view.FullName
+            } else { $options += '-' }
+        }
+    }
+    $named = $Name
+    if ($Recipe) {
+        $spec = Get-Item -LiteralPath $Recipe
+        if ($spec.Extension -cne '.json' -or $spec.PSIsContainer) { throw 'Expected a .json recipe.' }
+        if (!$Name) { $Name = "$($file.BaseName)-$($spec.BaseName)" }
+        $model = $spec.FullName
+        $inputs += $model
+    } else {
+        if (!$Name) { $Name = "$($file.BaseName)-$Design" }
+        $model = $Design
+    }
+    if (!$named -and ($Study -or $Pose)) { $Name = $file.BaseName }
+    if (!$named -and $Fit) { $Name += '-fit' }
+    if (!$named -and ($Side -or $Back)) { $Name += '-views' }
+    if (!$named -and $Texture) { $Name += '-baked' }
+    if ($Name -match '[\\/:*?"<>|]' -or $Name -in '.', '..' -or $Name.Trim() -ne $Name) {
+        throw 'Use a simple filename without a directory for -Name.'
+    }
+}
+Set-Location -LiteralPath $root
+New-Item -ItemType Directory -Force -Path '.build','bin','generated' | Out-Null
+$env:TEMP = "$root\.build"
+$env:TMP = $env:TEMP
+$env:HOME = $env:TEMP
+$env:USERPROFILE = $env:TEMP
+$env:LOCALAPPDATA = $env:TEMP
+$env:APPDATA = $env:TEMP
+$program = "$root\bin\bloodmodel.exe"
+if ($SetupPose -or $Pose) {
+    if (!(Get-Command node -ErrorAction SilentlyContinue)) { throw 'Use Node.js 24 for the optional anatomical detector.' }
+    if ($SetupPose) {
+        & node "$PSScriptRoot\pose.mjs" --install
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
+}
+if ($Setup -or $Build -or $Test) {
+    . "$PSScriptRoot\toolchain.ps1"
+    if ($Setup) { Install-LocalCompilers }
+    Enable-LocalCompilers
+    Push-Location -LiteralPath .\project
+    try {
+        if ($Setup) {
+            & blood.exe pkg fetch
+            if ($LASTEXITCODE) { throw 'Blood package fetch failed' }
+        }
+        if ($Test) {
+            & blood.exe check
+            if ($LASTEXITCODE) { throw 'Blood check failed' }
+            & blood.exe test
+            if ($LASTEXITCODE) { throw 'Blood test failed' }
+        }
+        if ($Build -or $Setup) {
+            & blood.exe build bloodmodel.main -o $program
+            if ($LASTEXITCODE) { throw 'Blood build failed' }
+        }
+    } finally { Pop-Location }
+}
+if ($Image) {
+    if (!(Test-Path -LiteralPath $program)) { throw 'Run .\bloodmodel.cmd -Setup once to compile the generator.' }
+    $stem = "generated\$Name"
+    foreach ($suffix in '','.side','.back') {
+        foreach ($ext in 'png','glb','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','pose.json','pose.png') {
+            if ("$root\$stem$suffix.$ext" -in $inputs) { throw 'Choose a different -Name to protect the input.' }
+        }
+    }
+    if ($Pose) {
+        & node "$PSScriptRoot\pose.mjs" $file.FullName $Name
+        exit $LASTEXITCODE
+    }
+    & $program $file.FullName $model $stem @options
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    if ($Study) { Write-Host "$root\$stem.mask.png" }
+    else { Write-Host "$root\$stem.png" }
+}

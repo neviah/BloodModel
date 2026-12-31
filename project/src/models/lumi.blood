@@ -1,0 +1,106 @@
+namespace bloodmodel
+
+// Lumi, measured against references/lumi.png, 600 by 800. The reference
+// provides the palette. The invisible nape, soles and scarf tail are inferred.
+priv const INK: u32 = 0x19203b
+priv const SEA: u32 = 0x176480
+priv const MINT: u32 = 0x88f6e4
+priv const ORANGE: u32 = 0xf46237
+priv const BOOT: u32 = 0x304872
+
+// Drape facial details over the skull, so they hold up in a side view.
+priv fn eye_mark(mut s: Scene, name: str, tint: u32, x: f32, y: f32, rx: f32, ry: f32, lift: f32) {
+    s.oval(name, tint, x, y, lift, rx, ry, 1.6)
+    let n = s.parts.len() - 1
+    for v in mut s.parts[n].points {
+        let dx = v.x / (144.0 * s.scale)
+        let dy = (s.height - v.y / s.scale - 238.0) / 132.0
+        v.z += (8.0 + 124.0 * std.num.max(0.0, 1.0 - dx * dx - dy * dy).sqrt()) * s.scale
+    }
+}
+
+priv fn expression(mut s: Scene, a: f32, side: str, gold: u32, ivory: u32) {
+    let x = 300.0 + a * 58.0
+    eye_mark(mut s, "Liner $side", INK, x, 272.0, 37.0, 41.0, 1.0)
+    eye_mark(mut s, "Sclera $side", ivory, x, 272.0, 34.5, 38.5, 2.7)
+    eye_mark(mut s, "Iris $side", INK, x, 274.0, 27.0, 35.0, 4.5)
+    eye_mark(mut s, "Iris fire $side", ORANGE, x, 290.0, 19.0, 14.0, 6.3)
+    eye_mark(mut s, "Iris gold $side", gold, x, 294.0, 13.0, 8.0, 8.0)
+    eye_mark(mut s, "Catchlight $side", 0xffffff, x - 9.0, 258.0, 9.0, 9.0, 8.0)
+    eye_mark(mut s, "Spark $side", 0xffffff, x + 12.0, 279.0, 4.0, 4.0, 9.0)
+    eye_mark(mut s, "Blush $side", 0xff9888, x + a * 27.0, 314.0, 16.0, 5.0, 1.5)
+    s.sweep("Lash $side", INK, [
+        knot(x - a * 36.0, 251.0, 133.0, 1.0), knot(x - a * 19.0, 237.0, 131.0, 5.0),
+        knot(x + a * 10.0, 233.0, 123.0, 6.0), knot(x + a * 30.0, 236.0, 112.0, 7.0),
+        knot(x + a * 48.0, 229.0, 103.0, 0.7)
+    ])
+}
+
+priv fn headset(mut s: Scene, a: f32, side: str, gold: u32, hair: u32) {
+    s.loft("Ear $side", INK, [
+        row(300.0 + a * 158.0, 25.0, -31.0, 3.0, 3.0),
+        row(300.0 + a * 134.0, 54.0, -32.0, 30.0, 22.0),
+        row(300.0 + a * 110.0, 121.0, -33.0, 52.0, 44.0),
+        row(300.0 + a * 109.0, 167.0, -32.0, 49.0, 42.0)
+    ])
+    s.loft("Ear lining $side", gold, [
+        row(300.0 + a * 145.0, 55.0, -9.0, 1.0, 1.0),
+        row(300.0 + a * 116.0, 112.0, 5.0, 30.0, 10.0),
+        row(300.0 + a * 122.0, 144.0, 6.0, 20.0, 8.0)
+    ])
+    let x = 300.0 + a * 151.0
+    s.oval("Headphone $side", INK, x, 242.0, 1.0, 35.0, 65.0, 61.0)
+    s.oval("Ear cup $side", gold, x + a * 15.0, 242.0, 14.0, 25.0, 49.0, 49.0)
+    s.oval("Driver $side", INK, x + a * 28.0, 242.0, 22.0, 15.0, 25.0, 27.0)
+    s.oval("Status light $side", MINT, x + a * 41.0, 242.0, 22.0, 4.0, 11.0, 12.0)
+    s.loft("Side lock $side", hair, [
+        row(x - a * 53.0, 139.0, 56.0, 19.0, 28.0), row(x - a * 24.0, 202.0, 70.0, 27.0, 37.0),
+        row(x - a * 21.0, 273.0, 66.0, 17.0, 29.0), row(x - a * 37.0, 320.0, 65.0, 9.0, 12.0),
+        row(x - a * 49.0, 355.0, 62.0, 1.0, 1.0)
+    ])
+    s.sweep("Long lock $side", SEA, [
+        knot(x - a * 34.0, 206.0, -74.0, 32.0), knot(x - a * 6.0, 309.0, -75.0, 32.0),
+        knot(x - a * 8.0, 388.0, -61.0, 20.0), knot(x - a * 32.0, 449.0, -43.0, 1.0)
+    ])
+    s.sweep("Lock tip $side", hair, [
+        knot(x - a * 28.0, 249.0, -58.0, 27.0), knot(x - a * 30.0, 344.0, -45.0, 19.0),
+        knot(x - a * 14.0, 407.0, -35.0, 1.0)
+    ])
+}
+
+priv fn crown(mut s: Scene, hair: u32, gold: u32) {
+    s.oval("Hair cap", hair, 300.0, 218.0, -37.0, 160.0, 152.0, 154.0)
+    s.oval("Nape", SEA, 300.0, 271.0, -52.0, 140.0, 114.0, 105.0)
+    for i in 0..7 {
+        let a = (i.to_f32() - 3.0) / 3.0
+        s.loft("Back fringe $i", if i % 2 == 0 { hair } else { 0x1aa8b4 }, [
+            row(300.0 + a * 94.0, 160.0, -122.0 + a * a * 35.0, 36.0, 40.0),
+            row(300.0 + a * 111.0, 266.0, -158.0 + a * a * 52.0, 35.0, 34.0),
+            row(300.0 + a * 118.0, 329.0, -132.0 + a * a * 40.0, 29.0, 29.0),
+            row(300.0 + a * 104.0, 381.0 + a * a * 39.0, -92.0, 1.0, 1.0)
+        ])
+    }
+    s.loft("Bangs left", hair, [
+        row(273.0, 95.0, 33.0, 24.0, 17.0), row(245.0, 141.0, 78.0, 57.0, 36.0),
+        row(220.0, 184.0, 100.0, 46.0, 26.0), row(195.0, 212.0, 105.0, 23.0, 17.0),
+        row(166.0, 232.0, 94.0, 1.0, 1.0)
+    ])
+    s.loft("Bangs right", hair, [
+        row(331.0, 91.0, 27.0, 18.0, 16.0), row(353.0, 143.0, 78.0, 59.0, 41.0),
+        row(372.0, 183.0, 102.0, 45.0, 28.0), row(401.0, 213.0, 98.0, 22.0, 17.0),
+        row(423.0, 231.0, 88.0, 1.0, 1.0)
+    ])
+    s.loft("Bangs centre", hair, [
+        row(303.0, 88.0, 34.0, 10.0, 7.0), row(300.0, 121.0, 76.0, 45.0, 29.0),
+        row(300.0, 164.0, 105.0, 55.0, 34.0), row(303.0, 194.0, 127.0, 33.0, 23.0),
+        row(283.0, 251.0, 145.0, 1.0, 1.0)
+    ])
+    s.sweep("Left shine", MINT, [knot(201.0, 148.0, 103.0, 1.0), knot(224.0, 140.0, 110.0, 7.0), knot(253.0, 130.0, 102.0, 1.0)])
+    s.sweep("Right shine", MINT, [knot(332.0, 125.0, 103.0, 1.0), knot(351.0, 132.0, 107.0, 6.0), knot(380.0, 142.0, 111.0, 1.0)])
+    s.oval("Clip", gold, 382.0, 185.0, 131.0, 15.0, 15.0, 9.0)
+    for i in 0..5 {
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() * std.f32.TAU / 5.0)
+        s.sweep("Star $i", gold, [knot(382.0 + sn * 8.0, 185.0 - cs * 8.0, 134.0, 9.5),
+            knot(382.0 + sn * 26.0, 185.0 - cs * 26.0, 134.0, 0.6)])
+    }
+}

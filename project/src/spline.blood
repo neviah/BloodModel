@@ -1,0 +1,60 @@
+namespace bloodmodel
+
+// Interpolating tensor-product Catmull-Rom surface. Expand the cage before
+// thickening or capping it, preserving the original control points exactly.
+priv fn curve_value(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d +
+        t * (3.0 * (b - c) + d - a)))
+}
+
+priv fn neighbor(k: u64, n: u64, wrap: bool) -> u64 {
+    if wrap { k % n } else { std.num.min(n - 1, k) }
+}
+
+priv fn spline_grid(rows: Vec<Vec<f32>>, cloth: bool) -> Vec<Vec<f32>> {
+    let skip: u64 = if cloth { 1 } else { 0 }
+    let h = rows.len()
+    if h < 2 || h > 43 || rows[0].len() < 7 || (rows[0].len() - skip) % 3 != 0 { return [] }
+    let w = (rows[0].len() - skip) / 3
+    let columns = if cloth { 3 * (w - 1) + 1 } else { 3 * w }
+    if columns > 128 { return [] }
+    let expanded: Vec<Vec<f32>> = []
+    for r in rows {
+        if r.len() != rows[0].len() || (cloth && r[0] <= 0.0) { return [] }
+        let line: Vec<f32> = []
+        if cloth { line.push(r[0]) }
+        for i in 0..columns {
+            let k = i / 3
+            let a = if k > 0 { k - 1 } else if cloth { 0 } else { w - 1 }
+            let c = neighbor(k + 1, w, !cloth)
+            let d = neighbor(k + 2, w, !cloth)
+            for j in skip..(skip + 3) {
+                line.push(curve_value(r[3 * a + j], r[3 * k + j], r[3 * c + j],
+                    r[3 * d + j], (i % 3).to_f32() / 3.0))
+            }
+        }
+        expanded.push(move line)
+    }
+    let grid: Vec<Vec<f32>> = []
+    for y in 0..(3 * (h - 1) + 1) {
+        let k = y / 3
+        let a = if k > 0 { k - 1 } else { 0 }
+        let c = std.num.min(k + 1, h - 1)
+        let d = std.num.min(k + 2, h - 1)
+        let line: Vec<f32> = []
+        for j in 0..expanded[k].len() {
+            line.push(curve_value(expanded[a][j], expanded[k][j], expanded[c][j],
+                expanded[d][j], (y % 3).to_f32() / 3.0))
+        }
+        grid.push(move line)
+    }
+    move grid
+}
+
+test "bicubic cloth interpolates its cage including the boundaries" {
+    let rows = spline_grid([[0.2, 1.0, 0.0, 0.0, 2.0, 0.0, 0.3],
+        [0.2, 1.0, 2.0, 0.0, 2.0, 2.0, 0.2]], true)
+    assert rows.len() == 4 && rows[0].len() == 13
+    assert rows[0][1] == 1.0 && rows[3][11] == 2.0
+    assert spline_grid([[0.2], [0.1]], true).is_empty()
+}

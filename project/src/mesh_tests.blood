@@ -1,0 +1,76 @@
+namespace bloodmodel
+
+test "a cloth strip has a solid rim and matching sections close at both ends" {
+    let s = canvas(sample_image(true), 1.0)
+    assert s.surface("cloth", 0xffcc00, [
+        [0.3, 1.0, 1.0, 0.0, 10.0, 2.0, 1.0],
+        [0.4, 1.0, 5.0, 0.0, 10.0, 6.0, 2.0]
+    ], true)
+    assert s.surface("solid", 0x000088, [
+        [2.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        [2.0, 4.0, 0.0, 1.0, 4.0, 1.0, 0.0, 4.0, 0.0]
+    ], false)
+    for p in s.parts {
+        assert p.valid()
+        assert p.points.len() == 8 && p.indices.len() == 36
+    }
+    assert !s.surface("bad", 0, [[1.0], [2.0]], true)
+}
+
+priv fn sample_image(alpha: bool) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..24 {
+        for x in 0..24 {
+            let filled = x >= 4 && x <= 19 && y >= 6 && y <= 18
+            pixels.push(if filled { 12 } else { 255 })
+            pixels.push(if filled { 110 } else { 255 })
+            pixels.push(if filled { 120 } else { 255 })
+            pixels.push(if alpha && !filled { 0 } else { 255 })
+        }
+    }
+    image.Image { w: 24, h: 24, pixels: move pixels }
+}
+
+test "transparent and white backgrounds yield the same closed cutout" {
+    let a = cutout(sample_image(true))?
+    let b = cutout(sample_image(false))?
+    assert a.parts.len() == 1
+    assert b.parts.len() == 1
+    let p = a.parts[0]
+    assert p.valid()
+    assert !a.texture.is_empty()
+    assert p.points.len() == b.parts[0].points.len()
+    assert p.indices.len() == b.parts[0].indices.len()
+    assert p.points.len() == p.uv.len()
+    let counts = Map.new<u64, u64>()
+    for i in 0..p.indices.len() {
+        let j = if i % 3 == 2 { i - 2 } else { i + 1 }
+        let x = p.indices[i]
+        let y = p.indices[j]
+        let key = std.num.min(x, y) * p.points.len() + std.num.max(x, y)
+        let n = counts.lookup(key) ?? 0
+        counts.insert(key, n + 1)
+    }
+    for key in counts.keys_view() { assert counts.get(key)? == 2 }
+}
+
+test "blank reference is refused" {
+    let pic = image.Image { w: 32, h: 32, pixels: Vec.filled(4096, 255) }
+    let s = cutout(pic)?
+    assert s.parts.is_empty()
+}
+
+test "round shapes and curved paths produce indexed GLB geometry" {
+    let pic = sample_image(true)
+    let s = canvas(pic, 1.0)
+    s.oval("A", swatch(pic, 10, 10), 12.0, 8.0, 0.0, 5.0, 6.0, 4.0)
+    s.loft("B", 0xffffff, [row(12.0, 11.0, 0.0, 2.0, 2.0), row(12.0, 20.0, 0.0, 6.0, 4.0)])
+    s.sweep("C", 0xff00ff, [knot(0.0, 2.0, 0.0, 2.0), knot(3.0, 3.0, 0.0, 1.0), knot(4.0, 7.0, 1.0, 0.1)])
+    assert s.parts.len() == 3
+    for p in s.parts { assert p.valid() }
+    let data = s.glb()
+    assert data[0] == 103 && data[1] == 108 && data[2] == 84 && data[3] == 70
+    assert data[4] == 2 && data.len() % 4 == 0
+    let size = data[8].to_u64() + 256 * data[9].to_u64() + 65536 * data[10].to_u64() + 16777216 * data[11].to_u64()
+    assert size == data.len()
+}

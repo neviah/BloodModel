@@ -1,0 +1,79 @@
+namespace bloodmodel
+
+priv fn outfit(mut s: Scene, a: f32, side: str, ivory: u32, gold: u32) {
+    let x = 300.0 + a * 56.0
+    s.sweep("Tights $side", INK, [
+        knot(x - a * 12.0, 548.0, 0.0, 34.0), knot(x, 623.0, 4.0, 33.0), knot(x, 699.0, -2.0, 29.0)
+    ])
+    s.loft("Boot $side", BOOT, [
+        row(x, 649.0, -2.0, 36.0, 36.0), row(x, 681.0, -2.0, 35.0, 36.0),
+        row(x + a * 5.0, 717.0, 13.0, 42.0, 53.0), row(x + a * 6.0, 738.0, 18.0, 46.0, 63.0)
+    ])
+    s.loft("Boot band $side", gold, [row(x, 651.0, -2.0, 38.0, 38.0), row(x, 666.0, -2.0, 38.0, 38.0)])
+    s.sweep("Boot strap $side", INK, [knot(x, 648.0, 35.0, 7.0), knot(x + a * 3.0, 708.0, 48.0, 8.0)])
+    s.oval("Toe $side", ivory, x + a * 7.0, 725.0, 44.0, 46.0, 24.0, 41.0)
+    s.loft("Sole $side", INK, [
+        row(x + a * 7.0, 735.0, 20.0, 48.0, 68.0), row(x + a * 7.0, 749.0, 20.0, 47.0, 67.0),
+        row(x + a * 7.0, 753.0, 20.0, 43.0, 61.0)
+    ])
+    let hand = 300.0 + a * 140.0
+    s.oval("Mitten $side", INK, hand, 543.0, 10.0, 27.0, 35.0, 29.0)
+    s.oval("Thumb $side", INK, hand - a * 19.0, 541.0, 26.0, 13.0, 19.0, 13.0)
+    s.sweep("Sleeve $side", ivory, [
+        knot(x + a * 7.0, 430.0, -3.0, 33.0), knot(x + a * 44.0, 465.0, 0.0, 38.0),
+        knot(hand, 522.0, 9.0, 34.0)
+    ])
+    s.oval("Shoulder $side", ivory, x + a * 12.0, 445.0, -1.0, 39.0, 38.0, 34.0)
+    s.sweep("Cuff $side", ORANGE, [knot(hand - a * 8.0, 509.0, 8.0, 37.0), knot(hand + a * 5.0, 527.0, 11.0, 36.0)])
+    s.oval("Patch $side", INK, hand - a * 19.0, 475.0, 34.0, 13.0, 13.0, 5.0)
+    s.oval("Patch centre $side", gold, hand - a * 19.0, 475.0, 37.0, 10.5, 10.5, 4.0)
+}
+
+priv fn coat(mut s: Scene, gold: u32, ivory: u32) {
+    s.loft("Skirt", INK, [
+        row(300.0, 510.0, 0.0, 77.0, 53.0), row(300.0, 587.0, 0.0, 104.0, 76.0),
+        row(300.0, 600.0, 0.0, 108.0, 78.0)
+    ])
+    s.loft("Hem", BOOT, [row(300.0, 581.0, 0.0, 104.0, 76.0), row(300.0, 589.0, 0.0, 106.0, 78.0)])
+    s.loft("Jacket", ivory, [
+        row(300.0, 390.0, 0.0, 44.0, 44.0), row(300.0, 411.0, 0.0, 77.0, 55.0),
+        row(300.0, 438.0, 0.0, 89.0, 63.0), row(300.0, 480.0, 0.0, 76.0, 58.0),
+        row(300.0, 530.0, 0.0, 90.0, 62.0), row(300.0, 554.0, 0.0, 99.0, 70.0),
+        row(300.0, 563.0, 0.0, 94.0, 68.0)
+    ])
+    s.loft("Placket", INK, [row(300.0, 421.0, 61.0, 13.0, 5.0), row(300.0, 480.0, 58.0, 14.0, 4.0),
+        row(300.0, 530.0, 62.0, 16.0, 4.0), row(300.0, 563.0, 70.0, 17.0, 4.0)])
+    s.sweep("Badge", INK, [knot(331.0, 476.0, 55.0, 8.0), knot(365.0, 468.0, 36.0, 9.0)])
+    s.oval("Badge light", MINT, 345.0, 472.0, 57.0, 8.0, 4.0, 4.0)
+    s.oval("Collar", ORANGE, 300.0, 401.0, 0.0, 100.0, 35.0, 89.0)
+    s.oval("Scarf", gold, 300.0, 381.0, 0.0, 96.0, 34.0, 93.0)
+    s.oval("Clasp", INK, 300.0, 420.0, 78.0, 24.0, 24.0, 15.0)
+    s.loft("Gem", gold, [row(300.0, 404.0, 91.0, 1.0, 1.0), row(300.0, 420.0, 91.0, 13.0, 6.0),
+        row(300.0, 436.0, 91.0, 1.0, 1.0)])
+    s.loft("Scarf tail", ORANGE, [row(361.0, 382.0, -65.0, 17.0, 12.0),
+        row(396.0, 399.0, -115.0, 31.0, 19.0), row(438.0, 450.0, -134.0, 41.0, 11.0),
+        row(523.0, 491.0, -115.0, 1.0, 1.0)])
+    s.loft("Scarf fold", gold, [row(367.0, 391.0, -70.0, 24.0, 15.0),
+        row(420.0, 443.0, -107.0, 27.0, 10.0), row(474.0, 503.0, -107.0, 1.0, 1.0)])
+}
+
+pub fn lumi(pic: image.Image) -> Scene {
+    let s = canvas(pic, 1.8)
+    let gold = swatch(pic, 316, 387)
+    let hair = swatch(pic, 280, 154)
+    let ivory = swatch(pic, 255, 507)
+    let skin = swatch(pic, 304, 303)
+    s.oval("Face", skin, 300.0, 238.0, 8.0, 144.0, 132.0, 124.0)
+    crown(mut s, hair, gold)
+    s.sweep("Smile", INK, [knot(282.0, 323.0, 103.0, 0.7), knot(300.0, 332.0, 98.0, 3.0),
+        knot(318.0, 323.0, 103.0, 0.7)])
+    coat(mut s, gold, ivory)
+    let sides: Vec<f32> = [-1.0, 1.0]
+    for a in sides {
+        let side = if a > 0.0 { "R" } else { "L" }
+        expression(mut s, a, side, gold, ivory)
+        headset(mut s, a, side, gold, hair)
+        outfit(mut s, a, side, ivory, gold)
+    }
+    s
+}

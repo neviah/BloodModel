@@ -1,0 +1,158 @@
+namespace bloodmodel
+
+// Cameras are calibrated once, before fitting. A left-facing profile
+// sees +X. The back sees -Z. World units are metres throughout.
+@derive(Copy)
+priv struct Camera {
+    axis: u64
+    scale: f32
+    width: f32
+    height: f32
+}
+
+priv struct Shot {
+    cam: Camera
+    grid: Grid
+    photo: image.Image
+    stem: str
+    depth: Vec<f32> = []
+    tint: Vec<u32> = []
+    tile_x: u64 = 0
+    tile_w: u64 = 0
+    tile_h: u64 = 0
+}
+
+priv fn turn(v: math.Vec3, axis: u64) -> math.Vec3 {
+    if axis == 1 { return math.Vec3.new(-v.z, v.y, v.x) }
+    if axis == 2 { return math.Vec3.new(-v.x, v.y, -v.z) }
+    v
+}
+
+priv fn camera(s: Scene, g: Grid, axis: u64) -> Camera {
+    if axis == 0 { return Camera { axis, scale: s.scale, width: s.width, height: s.height } }
+    let lo = math.Vec3.splat(1.0e25)
+    let hi = lo.neg()
+    for p in s.parts {
+        for v in p.points {
+            let q = turn(v, axis)
+            lo = lo.min(q)
+            hi = hi.max(q)
+        }
+    }
+    let b = extent(g.mask, g.w)
+    let scale = std.num.max(0.000000001, hi.y - lo.y) / ((b[3] - b[1]).to_f32() * g.step)
+    Camera { axis, scale, width: (b[0] + b[2] - 2).to_f32() * g.step - (lo.x + hi.x) / scale,
+        height: (b[1] - 1).to_f32() * g.step + hi.y / scale }
+}
+
+priv fn set_camera(mut s: Scene, c: Camera) {
+    s.width = c.width
+    s.height = c.height
+    s.scale = c.scale
+    for p in mut s.parts {
+        for v in mut p.points { v = turn(v, c.axis) }
+    }
+}
+
+priv fn scores(s: Scene, shots: Vec<Shot>) -> Vec<f32> {
+    let result: Vec<f32> = []
+    for sh in shots {
+        let t = s.clone()
+        set_camera(mut t, sh.cam)
+        result.push(overlap(sh.grid, projection(t, sh.grid)).after)
+    }
+    move result
+}
+
+priv fn mean_score(values: Vec<f32>) -> f32 {
+    let total: f32 = 0.0
+    for v in values { total += v }
+    total / values.len().to_f32()
+}
+
+priv fn step_view(mut s: Scene, sh: Shot, strength: f32) {
+    let t = s.clone()
+    set_camera(mut t, sh.cam)
+    let mask = projection(t, sh.grid)
+    warp(mut t, sh.grid, mask, sh.cam.axis == 0)
+    for i in 0..s.parts.len() {
+        for j in 0..s.parts[i].points.len() {
+            let q = t.parts[i].points[j]
+            let target = if sh.cam.axis == 1 { math.Vec3.new(q.z, q.y, -q.x) } else { turn(q, sh.cam.axis) }
+            let p = s.parts[i].points[j]
+            s.parts[i].points[j] = p.add(target.sub(p).scale(strength))
+        }
+    }
+}
+
+@derive(std.Json)
+pub struct FitLog {
+    axes: Vec<u64>
+    before: Vec<f32>
+    after: Vec<f32>
+    initial_mean: f32
+    final_mean: f32
+    accepted_steps: u64
+}
+
+// Alternate bounded small steps. Every proposed change is evaluated in
+// every camera, with a per-view floor relative to the original model.
+priv fn solve(mut s: Scene, shots: Vec<Shot>, fit: bool) -> FitLog {
+    let start = scores(s, shots)
+    let best = start.clone()
+    let steps: u64 = 0
+    let axes: Vec<u64> = []
+    for sh in shots { axes.push(sh.cam.axis) }
+    if fit {
+        for strength in [0.95f32, 0.55, 0.3] {
+            for i in 0..shots.len() {
+                if best[i] < 0.5 || best[i] >= 0.99999 { continue }
+                let trial = s.clone()
+                step_view(mut trial, shots[i], strength)
+                let ok = true
+                for p in trial.parts {
+                    if !p.valid() { ok = false }
+                }
+                if !ok { continue }
+                let next = scores(trial, shots)
+                for j in 0..next.len() {
+                    if next[j] + 0.002 < start[j] { ok = false }
+                }
+                if ok && mean_score(next) > mean_score(best) + 0.00001 {
+                    s = move trial
+                    best = move next
+                    steps += 1
+                }
+            }
+        }
+    }
+    let initial_mean = mean_score(start)
+    let final_mean = mean_score(best)
+    FitLog { axes: move axes, before: move start, after: move best, initial_mean, final_mean, accepted_steps: steps }
+}
+
+priv fn report_views(s: Scene, shots: Vec<Shot>, log: FitLog, stem: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+    text_file("$stem.views.json", std.json.encode(log))?
+    for i in 0..shots.len() {
+        let sh = shots[i]
+        let t = s.clone()
+        set_camera(mut t, sh.cam)
+        let mask = projection(t, sh.grid)
+        let result = overlap(sh.grid, mask)
+        result.before = log.before[i]
+        result.fitted = log.accepted_steps > 0
+        text_file("${sh.stem}.match.json", std.json.encode(result))?
+        std.sys.Fs.write_atomic("${sh.stem}.overlap.png", diagnostic(sh.grid, mask)?)?
+        std.sys.Stdio.write_out("${sh.stem}   IoU ${result.before} -> ${result.after}\n")?
+    }
+    std.sys.Stdio.write_out("Mean IoU   ${log.initial_mean} -> ${log.final_mean}\n")?
+}
+
+priv fn add_shot(mut shots: Vec<Shot>, s: Scene, pic: image.Image, mask: str, stem: str, axis: u64) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+    let .Some(g) = study(pic, mask, stem)? else { return false }
+    let cam = camera(s, g, axis)
+    shots.push(Shot { cam, grid: move g, photo: pic.clone(), stem: stem.clone() })
+    true
+}

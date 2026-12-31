@@ -1,0 +1,118 @@
+namespace bloodmodel
+
+// A runtime interface to the same operations as a compiled Blood design.
+@derive(std.Json)
+pub struct Recipe {
+    width: u32
+    height: u32
+    metres: f32
+    parts: Vec<Piece>
+}
+
+@derive(std.Json)
+pub struct Piece {
+    name: str
+    kind: str
+    paint: Vec<u32>
+    rows: Vec<Vec<f32>>
+}
+
+priv fn Piece.tint(part: Piece, pic: image.Image) -> Option<u32> {
+    let c = part.paint
+    if c.len() == 2 && c[0] < pic.w && c[1] < pic.h {
+        return .Some(swatch(pic, c[0].to_u64(), c[1].to_u64()))
+    }
+    if (c.len() == 3 || (c.len() == 5 && c[3] <= 100 && c[4] <= 100)) && c[0] < 256 && c[1] < 256 && c[2] < 256 {
+        return .Some(c[0] * 65536 + c[1] * 256 + c[2])
+    }
+    .None
+}
+
+priv fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
+    let .Some(color) = part.tint(pic) else { return false }
+    let n = part.rows.len()
+    if part.name.is_empty() || n == 0 || n > 128 { return false }
+    if part.kind == "shell" || part.kind == "patch" {
+        let cloth = part.kind == "patch"
+        let grid = spline_grid(part.rows, cloth)
+        return s.surface(part.name, color, grid, cloth)
+    }
+    if part.kind == "rings" || part.kind == "panel" {
+        return s.surface(part.name, color, part.rows, part.kind == "panel")
+    }
+    let columns: u64 = match part.kind {
+        "oval" => 6,
+        "loft" => 5,
+        "sweep" => 4,
+        _ => return false,
+    }
+    for i in 0..n {
+        let r = part.rows[i]
+        if r.len() != columns { return false }
+        for j in 0..columns {
+            if !r[j].is_finite() || r[j].abs() > 100000.0 || (j >= 3 && r[j] <= 0.0) { return false }
+        }
+        if i > 0 {
+            let prev = part.rows[i - 1]
+            if columns == 5 && r[1] <= prev[1] { return false }
+            if r[0] == prev[0] && r[1] == prev[1] && r[2] == prev[2] { return false }
+        }
+    }
+    if columns == 6 {
+        if n != 1 { return false }
+        let r = part.rows[0]
+        s.oval(part.name, color, r[0], r[1], r[2], r[3], r[4], r[5])
+    } else if n < 2 {
+        return false
+    } else if columns == 5 {
+        let rows: Vec<Row> = []
+        for r in part.rows { rows.push(row(r[0], r[1], r[2], r[3], r[4])) }
+        s.loft(part.name, color, rows)
+    } else {
+        let path: Vec<math.Vec4> = []
+        for r in part.rows { path.push(knot(r[0], r[1], r[2], r[3])) }
+        s.sweep(part.name, color, path)
+    }
+    true
+}
+
+pub fn from_recipe(pic: image.Image, text: str) -> Option<Scene> needs { std.sys.Stdio } {
+    let parsed = try std.json.decode<Recipe>(text)
+    let .Ok(recipe) = parsed else {
+        std.sys.Stdio.eprintln("Cannot parse recipe. See designs/sprig.json for required fields and data types.")
+        return .None
+    }
+    if recipe.width != pic.w || recipe.height != pic.h {
+        std.sys.Stdio.eprintln("Recipe canvas must match the picture (${pic.w} x ${pic.h}).")
+        return .None
+    }
+    if !recipe.metres.is_finite() || recipe.metres < 0.001 || recipe.metres > 1000.0 ||
+       recipe.parts.is_empty() || recipe.parts.len() > 512 {
+        std.sys.Stdio.eprintln("Use 1 to 512 parts and a canvas height from 0.001 to 1000 metres.")
+        return .None
+    }
+    let s = canvas(pic, recipe.metres)
+    let total: u64 = 0
+    for p in recipe.parts {
+        total += p.rows.len()
+        if total > 4096 || !p.construct(pic, mut s) {
+            std.sys.Stdio.eprintln("Invalid part '${p.name}'. Check paint, row lengths, positive radii and path order. Limit 4096 rows total.")
+            return .None
+        }
+        if p.paint.len() == 5 {
+            let i = s.parts.len() - 1
+            s.parts[i].roughness = p.paint[3].to_f32() / 100.0
+            s.parts[i].metal = p.paint[4].to_f32() / 100.0
+        }
+    }
+    .Some(move s)
+}
+
+test "paint accepts roughness and metal percentages only in range" {
+    let pic = image.Image { w: 24, h: 24, pixels: Vec.filled(2304, 255) }
+    let spec = Piece { name: "Brass", kind: "oval", paint: [150, 100, 66, 27, 95], rows: [[10.0, 8.0, 1.0, 2.0, 1.0, 1.0]] }
+    let s = canvas(pic, 1.0)
+    assert spec.construct(pic, mut s)
+    spec.paint[3] = 110
+    assert !spec.construct(pic, mut s)
+}

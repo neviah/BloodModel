@@ -1,0 +1,111 @@
+namespace bloodmodel
+
+// glTF 2.0, one named node per part. Each attribute has a packed buffer view.
+priv struct Writer {
+    data: std.bytes.Bytes
+    views: Vec<str> = []
+    accessors: Vec<str> = []
+    materials: Vec<str> = []
+    meshes: Vec<str> = []
+    nodes: Vec<str> = []
+    roots: Vec<str> = []
+}
+
+priv fn Writer.view_since(mut w: Writer, start: u64) -> u64 {
+    let id = w.views.len()
+    let length = w.data.len() - start
+    w.views.push("{\"buffer\":0,\"byteOffset\":$start,\"byteLength\":$length}")
+    while w.data.len() % 4 != 0 { w.data.push_byte(0) }
+    id
+}
+
+priv fn Writer.attribute(mut w: Writer, start: u64, count: u64, kind: str, extra: str) -> u64 {
+    let id = w.accessors.len()
+    let buffer = w.view_since(start)
+    let component: u64 = if kind == "SCALAR" { 5125 } else { 5126 }
+    w.accessors.push("{\"bufferView\":$buffer,\"componentType\":$component,\"count\":$count,\"type\":\"$kind\"$extra}")
+    id
+}
+
+priv fn Writer.xyz(mut w: Writer, v: math.Vec3) {
+    w.data.push_u32_le(v.x.to_bits())
+    w.data.push_u32_le(v.y.to_bits())
+    w.data.push_u32_le(v.z.to_bits())
+}
+
+priv fn linear(channel: u32) -> f32 {
+    let c = channel.to_f32() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+priv fn triple(v: math.Vec3) -> str { "[${v.x},${v.y},${v.z}]" }
+
+priv fn Writer.part(mut w: Writer, p: Part) {
+    let id = w.nodes.len()
+    let name = std.json.encode(p.name)
+    let n = p.points.len()
+    let lo = p.points[0]
+    let hi = lo
+    let start = w.data.len()
+    for v in p.points {
+        lo = lo.min(v)
+        hi = hi.max(v)
+        w.xyz(v)
+    }
+    let pos = w.attribute(start, n, "VEC3", ",\"min\":${triple(lo)},\"max\":${triple(hi)}")
+    start = w.data.len()
+    for v in p.normals() { w.xyz(v) }
+    let normal = w.attribute(start, n, "VEC3", "")
+    let attrs = "\"POSITION\":$pos,\"NORMAL\":$normal"
+    let r = linear(p.color / 65536)
+    let g = linear((p.color / 256) % 256)
+    let b = linear(p.color % 256)
+    let paint = "\"baseColorFactor\":[$r,$g,$b,1]"
+    if !p.uv.is_empty() {
+        start = w.data.len()
+        for t in p.uv {
+            w.data.push_u32_le(t.x.to_bits())
+            w.data.push_u32_le(t.y.to_bits())
+        }
+        let tex = w.attribute(start, n, "VEC2", "")
+        attrs.push(",\"TEXCOORD_0\":$tex")
+        paint = "\"baseColorTexture\":{\"index\":0}"
+    }
+    start = w.data.len()
+    for index in p.indices { w.data.push_u32_le(index.to_u32()) }
+    let idx = w.attribute(start, p.indices.len(), "SCALAR", "")
+    w.materials.push("{\"name\":$name,\"pbrMetallicRoughness\":{$paint,\"metallicFactor\":${p.metal},\"roughnessFactor\":${p.roughness}}}")
+    w.meshes.push("{\"name\":$name,\"primitives\":[{\"attributes\":{$attrs},\"indices\":$idx,\"material\":$id}]}")
+    w.nodes.push("{\"name\":$name,\"mesh\":$id}")
+    w.roots.push("$id")
+}
+
+priv fn array(values: Vec<str>) -> str { "[${std.text.join(values, ",")}]" }
+
+pub fn Scene.glb(scene: Scene) -> Vec<u8> {
+    let w = Writer { data: std.bytes.Bytes.new() }
+    for p in scene.parts { w.part(p) }
+    let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"BloodModel\"},\"scene\":0"
+    if !scene.texture.is_empty() {
+        let start = w.data.len()
+        w.data.push_bytes(scene.texture)
+        let id = w.view_since(start)
+        json.push(",\"images\":[{\"bufferView\":$id,\"mimeType\":\"image/png\"}],\"textures\":[{\"source\":0,\"sampler\":0}],\"samplers\":[{\"wrapS\":33071,\"wrapT\":33071}]")
+    }
+    json.push(",\"scenes\":[{\"nodes\":${array(w.roots)}}],\"nodes\":${array(w.nodes)}")
+    json.push(",\"meshes\":${array(w.meshes)},\"materials\":${array(w.materials)}")
+    json.push(",\"accessors\":${array(w.accessors)},\"bufferViews\":${array(w.views)}")
+    json.push(",\"buffers\":[{\"byteLength\":${w.data.len()}}]}")
+    while json.len() % 4 != 0 { json.push(" ") }
+    let file = std.bytes.Bytes.new()
+    file.push_str("glTF")
+    file.push_u32_le(2)
+    file.push_u32_le((28 + json.len() + w.data.len()).to_u32())
+    file.push_u32_le(json.len().to_u32())
+    file.push_str("JSON")
+    file.push_str(json)
+    file.push_u32_le(w.data.len().to_u32())
+    file.push_u32_le(0x004E4942)
+    file.push_bytes(w.data.view_of())
+    std.bytes.Bytes.into_vec(move file)
+}

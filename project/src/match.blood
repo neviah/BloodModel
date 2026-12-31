@@ -1,0 +1,175 @@
+namespace bloodmodel
+
+// Rasterize the actual front projection before grounding. Do not realign
+// bounding boxes in the score. A misplaced model must also lose overlap.
+priv fn projection(s: Scene, g: Grid) -> Vec<bool> {
+    let empty: Vec<u32> = []
+    let depth = raster_depth(s, g, mut empty)
+    let mask = Vec.filled(g.mask.len(), false)
+    for i in 0..depth.len() { mask[i] = depth[i] > -1.0e25 }
+    move mask
+}
+
+priv fn raster_depth(s: Scene, g: Grid, mut tint: Vec<u32>) -> Vec<f32> {
+    let depth: Vec<f32> = Vec.filled(g.mask.len(), -1.0e30)
+    for p in s.parts {
+        let points: Vec<math.Vec3> = []
+        for v in p.points {
+            points.push(math.Vec3.new((s.width * 0.5 + v.x / s.scale) / g.step,
+                (s.height - v.y / s.scale) / g.step, v.z / s.scale))
+        }
+        for i in 0..(p.indices.len() / 3) {
+            let a = points[p.indices[3 * i]]
+            let b = points[p.indices[3 * i + 1]]
+            let c = points[p.indices[3 * i + 2]]
+            let u = b.sub(a)
+            let v = c.sub(a)
+            let det = u.x * v.y - v.x * u.y
+            if det >= -0.000001 { continue }
+            let lo = a.min(b).min(c).floor().max(math.Vec3.ZERO)
+            let hi = a.max(b).max(c).ceil().max(math.Vec3.ZERO)
+            for y in lo.y.to_u64()..std.num.min(hi.y.to_u64(), g.h - 2) {
+                let dy = y.to_f32() + 0.5 - a.y
+                for x in lo.x.to_u64()..std.num.min(hi.x.to_u64(), g.w - 2) {
+                    let pixel = (y + 1) * g.w + x + 1
+                    let dx = x.to_f32() + 0.5 - a.x
+                    let wb = (dx * v.y - dy * v.x) / det
+                    let wc = (dy * u.x - dx * u.y) / det
+                    if wb >= -0.00001 && wc >= -0.00001 && wb + wc <= 1.00001 {
+                        let z = a.z + u.z * wb + v.z * wc
+                        if z > depth[pixel] {
+                            depth[pixel] = z
+                            if !tint.is_empty() { tint[pixel] = p.color }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    move depth
+}
+
+@derive(std.Json)
+pub struct MatchReport {
+    before: f32
+    after: f32
+    fitted: bool
+    intersection: u64
+    union_cells: u64
+    bands: Vec<Vec<u64>>
+}
+
+priv fn overlap(g: Grid, model: Vec<bool>) -> MatchReport {
+    let bands: Vec<Vec<u64>> = []
+    let n = std.num.min(g.h - 2, 32)
+    let both: u64 = 0
+    let either: u64 = 0
+    for k in 0..n {
+        let y0 = 1 + (g.h - 2) * k / n
+        let y1 = 1 + (g.h - 2) * (k + 1) / n
+        let miss: u64 = 0
+        let extra: u64 = 0
+        for i in (y0 * g.w)..(y1 * g.w) {
+            if g.mask[i] && model[i] { both += 1 }
+            if g.mask[i] || model[i] { either += 1 }
+            if g.mask[i] && !model[i] { miss += 1 }
+            if !g.mask[i] && model[i] { extra += 1 }
+        }
+        bands.push([((y0 - 1).to_f32() * g.step).round().to_u64(),
+            ((y1 - 1).to_f32() * g.step).round().to_u64(), miss, extra])
+    }
+    let score = both.to_f32() / std.num.max(1, either).to_f32()
+    MatchReport { before: score, after: score, fitted: false, intersection: both, union_cells: either, bands: move bands }
+}
+
+priv fn bounded(x: f32, limit: f32) -> f32 {
+    std.num.min(limit, std.num.max(-limit, x))
+}
+
+priv fn edges(mask: Vec<bool>, w: u64, y: u64) -> math.Vec2 {
+    let x: u64 = 1
+    let end = w - 1
+    while x < end && !mask[y * w + x] { x += 1 }
+    while end > x && !mask[y * w + end - 1] { end -= 1 }
+    math.Vec2.new((x + end - 2).to_f32() * 0.5, (end - x).to_f32())
+}
+
+// Estimate horizontal shifts from the outside edges. Average neighbouring
+// rows to avoid chasing individual hair tips, fingers and mask noise.
+// Every part shares one continuous warp and retains its original depth.
+priv fn adjust(mut s: Scene, g: Grid, model: Vec<bool>) {
+    warp(mut s, g, model, true)
+}
+
+priv fn warp(mut s: Scene, g: Grid, model: Vec<bool>, vertical: bool) {
+    let src = extent(model, g.w)
+    let dst = extent(g.mask, g.w)
+    if src[3] <= src[1] || src[2] <= src[0] { return }
+    let span = (src[3] - src[1]).to_f32()
+    let width = (src[2] - src[0]).to_f32()
+    let sy = 1.0 + bounded((dst[3] - dst[1]).to_f32() / span - 1.0, 0.06)
+    let cy = (src[1] + src[3] - 2).to_f32() * 0.5
+    let offset = bounded((dst[1] + dst[3] - 2).to_f32() * 0.5 - cy, span * 0.04)
+    if !vertical {
+        sy = 1.0
+        offset = 0.0
+    }
+    let controls: Vec<math.Vec3> = []
+    for k in 0..25 {
+        let at = cy + span * (k.to_f32() / 24.0 - 0.5)
+        let total = math.Vec3.ZERO
+        let weights: f32 = 0.0
+        for y in src[1]..src[3] {
+            let row_y = y.to_f32() - 0.5
+            let weight = 1.0 - (row_y - at).abs() * 16.0 / span
+            let ty = (row_y - cy) * sy + cy + offset
+            if weight <= 0.0 || ty < 0.0 || ty >= (g.h - 2).to_f32() { continue }
+            let a = edges(model, g.w, y)
+            let b = edges(g.mask, g.w, ty.to_u64() + 1)
+            if a.y < 2.0 || b.y < 2.0 { continue }
+            let delta = math.Vec3.new(a.x, bounded(b.x - a.x, width * 0.045), bounded(b.y / a.y - 1.0, 0.09))
+            total = total.add(delta.scale(weight))
+            weights += weight
+        }
+        controls.push(total.scale(1.0 / std.num.max(weights, 0.001)))
+    }
+    let scale = s.scale * g.step
+    let cx = s.width * 0.5 / g.step
+    let bottom = s.height / g.step
+    for p in mut s.parts {
+        for v in mut p.points {
+            let y = bottom - v.y / scale
+            let x = cx + v.x / scale
+            let u = std.num.max(0.0, std.num.min(24.0, 12.0 + (y - cy) * 24.0 / span))
+            let k = std.num.min(23, u.to_u64())
+            let t = u - k.to_f32()
+            let c = controls[k].scale(1.0 - t).add(controls[k + 1].scale(t))
+            v.x += scale * (c.y + (x - c.x) * c.z)
+            v.y -= scale * ((y - cy) * (sy - 1.0) + offset)
+        }
+    }
+}
+
+priv fn measure(mut s: Scene, g: Grid, fit: bool, stem: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, image.Error } {
+    let mask = projection(s, g)
+    let report = overlap(g, mask)
+    if fit && report.before > 0.5 && report.before < 1.0 {
+        let candidate = s.clone()
+        adjust(mut candidate, g, mask)
+        let trial = projection(candidate, g)
+        let result = overlap(g, trial)
+        let valid = result.after > report.before
+        for p in candidate.parts { if !p.valid() { valid = false } }
+        if valid {
+            result.before = report.before
+            result.fitted = true
+            report = move result
+            mask = move trial
+            s = move candidate
+        }
+    }
+    text_file("$stem.match.json", std.json.encode(report))?
+    std.sys.Fs.write_atomic("$stem.overlap.png", diagnostic(g, mask)?)?
+    std.sys.Stdio.write_out("Front IoU   ${report.before} -> ${report.after}   fitted ${report.fitted}\n")?
+}

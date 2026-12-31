@@ -1,0 +1,34 @@
+namespace bloodmodel
+
+test "study reports source pixel bounds and samples for both kinds of mask" {
+    for alpha in [true, false] {
+        let pic = sample_image(alpha)
+        let g = grid_for(pic, 1024.0)
+        assert segment(mut g, pic, 675.0, false)
+        let info = scan(pic, g, "background")
+        assert info.bounds[0] == 4 && info.bounds[2] == 20
+        assert info.bounds[1] == 6 && info.bounds[3] == 19
+        assert info.strips[0][3] == 0x0c6e78
+        assert overlap(g, g.mask).after == 1.0
+    }
+    let pic = sample_image(true)
+    let a = grid_for(pic, 1024.0)
+    assert segment(mut a, pic, 0.0, true)
+    assert extent(a.mask, a.w)[0] == 5
+}
+
+test "moving a mesh towards the reference improves agreement without flattening it" {
+    let pic = sample_image(true)
+    let g = grid_for(pic, 1024.0)
+    assert segment(mut g, pic, 675.0, false)
+    let scene = canvas(pic, 1.2)
+    scene.oval("shifted", 0xffaaee, 14.0, 12.5, 3.0, 8.0, 6.5, 6.0)
+    let mask = projection(scene, g)
+    let start = overlap(g, mask).before
+    assert start > 0.5 && start < 0.9
+    let z = scene.parts[0].points[3].z
+    adjust(mut scene, g, mask)
+    assert scene.parts[0].points[3].z == z
+    assert scene.parts[0].valid()
+    assert overlap(g, projection(scene, g)).after > start
+}

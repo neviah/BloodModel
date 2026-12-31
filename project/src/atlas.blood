@@ -1,0 +1,150 @@
+namespace bloodmodel
+
+// Bake visible triangles from orthographic cameras. The index split at UV
+// chart boundaries preserves the positions and smooth normals of the original.
+priv fn pixel_at(c: Camera, point: math.Vec3) -> math.Vec3 {
+    let q = turn(point, c.axis).scale(1.0 / c.scale)
+    math.Vec3.new(c.width * 0.5 + q.x, c.height - q.y, q.z)
+}
+
+priv fn visible(sh: Shot, q: math.Vec3) -> bool {
+    if q.x < 0.0 || q.y < 0.0 || q.x >= sh.photo.w.to_f32() || q.y >= sh.photo.h.to_f32() { return false }
+    let x = (q.x / sh.grid.step).to_u64() + 1
+    let y = (q.y / sh.grid.step).to_u64() + 1
+    if x >= sh.grid.w - 1 || y >= sh.grid.h - 1 { return false }
+    let i = y * sh.grid.w + x
+    sh.grid.mask[i] && sh.depth[i] > -1.0e25 && q.z + 3.0 * sh.grid.step >= sh.depth[i]
+}
+
+priv fn chart(shots: Vec<Shot>, a: math.Vec3, b: math.Vec3, c: math.Vec3) -> u64 {
+    let n = b.sub(a).cross(c.sub(a)).normalize_or_zero()
+    let center = a.add(b).add(c).scale(1.0 / 3.0)
+    let best: f32 = 0.23
+    let id: u64 = 0
+    for i in 0..shots.len() {
+        let cam = shots[i].cam
+        let facing = turn(n, cam.axis).z
+        if facing <= best || !visible(shots[i], pixel_at(cam, center)) { continue }
+        // Test the interior near all corners. This avoids painting a hidden
+        // sleeve or a broad triangle that spans a gap in the source.
+        let ok = true
+        for v in [a, b, c] {
+            let q = pixel_at(cam, v.scale(0.82).add(center.scale(0.18)))
+            if !visible(shots[i], q) { ok = false }
+        }
+        if ok {
+            best = facing
+            id = i + 1
+        }
+    }
+    id
+}
+
+priv fn swatch_origin(id: u64, top: u64) -> math.Vec2 {
+    math.Vec2.new((id % 32 * 16 + 8).to_f32(), (top + id / 32 * 16 + 8).to_f32())
+}
+
+priv fn atlas_part(p: Part, id: u64, shots: Vec<Shot>, atlas: image.Image, top: u64) -> Part {
+    let out = Part { name: p.name.clone(), color: p.color, roughness: p.roughness, metal: p.metal }
+    let normals = p.normals()
+    let n = p.points.len()
+    let links: Vec<u64> = Vec.filled((shots.len() + 1) * n, 0)
+    for j in 0..(p.indices.len() / 3) {
+        let k = 3 * j
+        let cam = chart(shots, p.points[p.indices[k]], p.points[p.indices[k + 1]], p.points[p.indices[k + 2]])
+        for l in k..(k + 3) {
+            let src = p.indices[l]
+            let key = cam * n + src
+            if links[key] == 0 {
+                let v = p.points[src]
+                let tex = swatch_origin(id, top)
+                if cam > 0 {
+                    let sh = shots[cam - 1]
+                    let q = pixel_at(sh.cam, v)
+                    let x = q.x * sh.tile_w.to_f32() / sh.photo.w.to_f32()
+                    let y = q.y * sh.tile_h.to_f32() / sh.photo.h.to_f32()
+                    tex.x = sh.tile_x.to_f32() + std.num.min(sh.tile_w.to_f32() - 0.5, std.num.max(0.5, x))
+                    tex.y = std.num.min(sh.tile_h.to_f32() - 0.5, std.num.max(0.5, y))
+                }
+                out.points.push(v)
+                out.baked_normals.push(normals[src])
+                out.uv.push(math.Vec2.new(tex.x / atlas.w.to_f32(), tex.y / atlas.h.to_f32()))
+                links[key] = out.points.len()
+            }
+            out.indices.push(links[key] - 1)
+        }
+    }
+    move out
+}
+
+priv fn atlas_pixel(mut atlas: image.Image, x: u64, y: u64, c: u32) {
+    let j = 4 * (y * atlas.w.to_u64() + x)
+    atlas.pixels[j] = (c / 65536).to_u8()
+    atlas.pixels[j + 1] = ((c / 256) % 256).to_u8()
+    atlas.pixels[j + 2] = (c % 256).to_u8()
+}
+
+// Suppress projection bleed near outlines. Preserve close matches and
+// moderate shading. Roll off incompatible colours toward the material.
+priv fn transfer(base: u32, sample: u32) -> u32 {
+    let dist: f32 = 0.0
+    for scale in [65536u32, 256, 1] {
+        let diff = ((base / scale) % 256).to_f32() - ((sample / scale) % 256).to_f32()
+        dist += diff * diff
+    }
+    let t = std.num.min(1.0, std.num.max(0.0, (53000.0 - dist) / 42500.0))
+    let blend = t * t * (3.0 - 2.0 * t)
+    let color: u32 = 0
+    for scale in [65536u32, 256, 1] {
+        let a = ((base / scale) % 256).to_f32()
+        let b = ((sample / scale) % 256).to_f32()
+        color += (a + (b - a) * blend).round().to_u32() * scale
+    }
+    color
+}
+
+priv fn bake(mut scene: Scene, mut shots: Vec<Shot>) -> image.Image fails { image.Error } {
+    let w: u64 = 0
+    let top: u64 = 0
+    for sh in mut shots {
+        let s = scene.clone()
+        set_camera(mut s, sh.cam)
+        let colors: Vec<u32> = Vec.filled(sh.grid.mask.len(), 0)
+        sh.depth = raster_depth(s, sh.grid, mut colors)
+        sh.tint = move colors
+        let ratio = std.num.min(1.0, 2048.0 / std.num.max(sh.photo.w, sh.photo.h).to_f32())
+        sh.tile_x = w
+        sh.tile_w = std.num.max(1, (sh.photo.w.to_f32() * ratio).round().to_u64())
+        sh.tile_h = std.num.max(1, (sh.photo.h.to_f32() * ratio).round().to_u64())
+        w += sh.tile_w + 8
+        top = std.num.max(top, sh.tile_h + 8)
+    }
+    w = std.num.max(w, 512)
+    let h = top + 16 * ((scene.parts.len() + 31) / 32)
+    let atlas = image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h * 4, 255) }
+    // Copy only foreground samples. An external mask always takes precedence.
+    for sh in shots {
+        for y in 0..sh.tile_h {
+            let sy = std.num.min(sh.photo.h.to_u64() - 1, (2 * y + 1) * sh.photo.h.to_u64() / (2 * sh.tile_h))
+            let gy = std.num.min(sh.grid.h - 2, (sy.to_f32() / sh.grid.step).to_u64() + 1)
+            for x in 0..sh.tile_w {
+                let sx = std.num.min(sh.photo.w.to_u64() - 1, (2 * x + 1) * sh.photo.w.to_u64() / (2 * sh.tile_w))
+                let gx = std.num.min(sh.grid.w - 2, (sx.to_f32() / sh.grid.step).to_u64() + 1)
+                let i = gy * sh.grid.w + gx
+                if sh.depth[i] <= -1.0e25 { continue }
+                let color = if sh.grid.mask[i] { transfer(sh.tint[i], swatch(sh.photo, sx, sy)) } else { sh.tint[i] }
+                atlas_pixel(mut atlas, sh.tile_x + x, y, color)
+            }
+        }
+    }
+    for i in 0..scene.parts.len() {
+        let color = scene.parts[i].color
+        for y in 0..16 {
+            for x in 0..16 { atlas_pixel(mut atlas, i % 32 * 16 + x, top + i / 32 * 16 + y, color) }
+        }
+        let mapped = atlas_part(scene.parts[i], i, shots, atlas, top)
+        scene.parts[i] = move mapped
+    }
+    scene.texture = image.png_encode(atlas)?
+    move atlas
+}

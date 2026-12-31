@@ -1,0 +1,70 @@
+namespace bloodmodel
+
+// A net of matched sections. Closed rows describe a solid, open rows a piece
+// of cloth or trim. For cloth, offset both sides along the local normal and
+// stitch the four exposed edges so even an open coat has a solid hem.
+pub fn Scene.surface(mut s: Scene, name: str, color: u32, rows: Vec<Vec<f32>>, cloth: bool) -> bool {
+    let h = rows.len()
+    if h < 2 { return false }
+    let skip: u64 = if cloth { 1 } else { 0 }
+    let size = rows[0].len()
+    if size < 7 || (size - skip) % 3 != 0 { return false }
+    let w = (size - skip) / 3
+    if w > 128 { return false }
+    let p = Part { name: name.clone(), color }
+    let mid: Vec<math.Vec3> = []
+    let centers: Vec<math.Vec3> = []
+    for r in rows {
+        if r.len() != size || (cloth && r[0] <= 0.0) { return false }
+        for x in r { if !x.is_finite() || x.abs() > 100000.0 { return false } }
+        let sum = math.Vec3.ZERO
+        for i in 0..w {
+            let k = skip + 3 * i
+            let v = s.point(r[k], r[k + 1], r[k + 2])
+            sum = sum.add(v)
+            mid.push(v)
+        }
+        centers.push(sum.scale(1.0 / w.to_f32()))
+    }
+    if cloth {
+        let offset: Vec<math.Vec3> = []
+        for j in 0..h {
+            for i in 0..w {
+                let k = j * w + i
+                let u = mid[if i + 1 < w { k + 1 } else { k }].sub(mid[if i > 0 { k - 1 } else { k }])
+                let v = mid[if j + 1 < h { k + w } else { k }].sub(mid[if j > 0 { k - w } else { k }])
+                let .Some(n) = v.cross(u).try_normalize() else { return false }
+                offset.push(n.scale(rows[j][0] * s.scale * 0.5))
+            }
+        }
+        for i in 0..mid.len() { p.points.push(mid[i].add(offset[i])) }
+        for i in 0..mid.len() { p.points.push(mid[i].sub(offset[i])) }
+        let n = w * h
+        for j in 0..(h - 1) {
+            for i in 0..(w - 1) {
+                let a = j * w + i
+                let b = a + 1
+                let c = b + w
+                let d = a + w
+                p.quad(a, d, c, b)
+                p.quad(a + n, b + n, c + n, d + n)
+                if i == 0 { p.quad(d, a, a + n, d + n) }
+                if i + 2 == w { p.quad(b, c, c + n, b + n) }
+                if j == 0 { p.quad(a, b, b + n, a + n) }
+                if j + 2 == h { p.quad(c, d, d + n, c + n) }
+            }
+        }
+    } else {
+        p.points = move mid
+        for j in 0..(h - 1) {
+            for i in 0..w {
+                let a = j * w + i
+                let b = j * w + (i + 1) % w
+                p.quad(a, b, b + w, a + w)
+            }
+        }
+        p.close(centers[0], centers[h - 1], w)
+    }
+    s.parts.push(move p)
+    true
+}

@@ -1,0 +1,148 @@
+namespace bloodmodel
+
+// A small orthographic proof sheet. No GPU, viewer, web service or editor required.
+priv struct Sheet {
+    picture: image.Image
+    depth: Vec<f32>
+    width: u64
+    height: u64
+    panel: u64
+}
+
+priv fn rotate_y(v: math.Vec3, sn: f32, cs: f32) -> math.Vec3 {
+    math.Vec3.new(cs * v.x - sn * v.z, v.y, sn * v.x + cs * v.z)
+}
+
+priv fn Sheet.paint(mut sheet: Sheet, i: u64, tint: u32, gain: f32) {
+    let j = i * 4
+    sheet.picture.pixels[j] = std.num.min(255.0, (tint / 65536).to_f32() * gain).to_u8()
+    sheet.picture.pixels[j + 1] = std.num.min(255.0, ((tint / 256) % 256).to_f32() * gain).to_u8()
+    sheet.picture.pixels[j + 2] = std.num.min(255.0, (tint % 256).to_f32() * gain).to_u8()
+}
+
+priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<math.Vec3>, light: Vec<math.Vec2>) {
+    for i in 0..(p.indices.len() / 3) {
+        let ia = p.indices[i * 3]
+        let ib = p.indices[i * 3 + 1]
+        let ic = p.indices[i * 3 + 2]
+        let a = projected[ia]
+        let b = projected[ib]
+        let c = projected[ic]
+        let u = b.sub(a)
+        let v = c.sub(a)
+        let det = u.x * v.y - v.x * u.y
+        if det >= -0.00001 { continue }
+        let lo = a.min(b).min(c).floor()
+        let hi = a.max(b).max(c).ceil()
+        for y in lo.y.to_u64()..hi.y.to_u64() {
+            let dy = y.to_f32() + 0.5 - a.y
+            for x in lo.x.to_u64()..hi.x.to_u64() {
+                let dx = x.to_f32() + 0.5 - a.x
+                let wb = (dx * v.y - dy * v.x) / det
+                let wc = (dy * u.x - dx * u.y) / det
+                let wa = 1.0 - wb - wc
+                if wa < -0.00001 || wb < -0.00001 || wc < -0.00001 { continue }
+                let z = a.z + u.z * wb + v.z * wc
+                let pixel = y * sheet.width + x
+                if z <= sheet.depth[pixel] { continue }
+                sheet.depth[pixel] = z
+                let tint = p.color
+                if !p.uv.is_empty() {
+                    let uv = p.uv[ia].scale(wa).add(p.uv[ib].scale(wb)).add(p.uv[ic].scale(wc))
+                    let tx = std.num.min(pic.w.to_u64() - 1, (uv.x * pic.w.to_f32()).to_u64())
+                    let ty = std.num.min(pic.h.to_u64() - 1, (uv.y * pic.h.to_f32()).to_u64())
+                    tint = swatch(pic, tx, ty)
+                }
+                let gain = light[ia].scale(wa).add(light[ib].scale(wb)).add(light[ic].scale(wc))
+                sheet.paint(pixel, tint, gain.x)
+                if gain.y > 0.0 {
+                    for ch in 0..3 {
+                        let j = pixel * 4 + ch
+                        let value = sheet.picture.pixels[j].to_f32()
+                        sheet.picture.pixels[j] = std.num.min(255.0, value + gain.y * (255.0 - value)).to_u8()
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn Sheet.render_view(mut sheet: Sheet, s: Scene, pic: image.Image, panel: u64, angle: f32) {
+    let (sn, cs) = std.f32.sin_cos(angle)
+    let lo = math.Vec3.splat(1000000.0)
+    let hi = lo.neg()
+    for p in s.parts {
+        for v in p.points {
+            let q = rotate_y(v, sn, cs)
+            lo = lo.min(q)
+            hi = hi.max(q)
+        }
+    }
+    let w = sheet.panel.to_f32()
+    let h = sheet.height.to_f32()
+    let scale = 0.88 * std.num.min(w / (hi.x - lo.x), h / (hi.y - lo.y))
+    let cx = w * (panel.to_f32() + 0.5)
+    let base = (h + (hi.y - lo.y) * scale) * 0.5
+    let offset = math.Vec3.new(cx - (hi.x + lo.x) * 0.5 * scale, base + lo.y * scale, 0.0)
+    for y in 0..sheet.height {
+        let dy = (y.to_f32() - base) / (h * 0.026)
+        for x in (panel * sheet.panel)..((panel + 1) * sheet.panel) {
+            let dx = (x.to_f32() - cx) / (w * 0.32)
+            let shadow = std.num.max(0.0, 1.0 - dx * dx - dy * dy)
+            sheet.paint(y * sheet.width + x, 0xf6f8ff, 1.0 - 0.055 * y.to_f32() / h - 0.12 * shadow * shadow)
+        }
+    }
+    let lamp = math.Vec3.new(-0.40, 0.63, 0.66)
+    for p in s.parts {
+        let projected: Vec<math.Vec3> = []
+        let light: Vec<math.Vec2> = []
+        for v in p.points {
+            projected.push(rotate_y(v, sn, cs).mul(math.Vec3.new(scale, -scale, scale)).add(offset))
+        }
+        for n in p.normals() {
+            let v = rotate_y(n, sn, cs)
+            let key = v.dot(lamp)
+            let rim = std.num.max(0.0, 1.0 - v.z)
+            // Approximate two softboxes in the proof sheet. GLB viewers
+            // use the actual material factors with their own environment.
+            let shine: f32 = 0.0
+            if p.roughness < 0.78 {
+                let strength = (0.78 - p.roughness) * (0.74 + p.metal * 0.3)
+                let width = 0.025 + p.roughness * 0.21
+                let left = (v.x + 0.46) / width
+                let right = (v.x - 0.77) / width
+                let dy = (v.y - 0.19) / (0.35 + width)
+                let dy2 = (v.y - 0.12) / (0.22 + width)
+                let a = 1.0 / (1.0 + left * left + dy * dy)
+                let b = 1.0 / (1.0 + right * right + dy2 * dy2)
+                shine = strength * (a * a + 0.62 * b * b + 0.26 * rim * rim)
+            }
+            light.push(math.Vec2.new(0.84 + 0.21 * key + 0.13 * rim * rim, shine))
+        }
+        sheet.draw(p, pic, projected, light)
+    }
+}
+
+pub fn Scene.preview(s: Scene, pic: image.Image) -> Vec<u8> fails { image.Error } {
+    let w: u64 = 3200
+    let h: u64 = 1080
+    let sheet = Sheet {
+        picture: image.Image { w: w.to_u32(), h: h.to_u32(), pixels: Vec.filled(w * h * 4, 255) },
+        depth: Vec.filled(w * h, -1000000.0), width: w, height: h, panel: w / 4
+    }
+    sheet.render_view(s, pic, 0, 0.0)
+    sheet.render_view(s, pic, 1, 0.65)
+    sheet.render_view(s, pic, 2, std.f32.PI * 0.5)
+    sheet.render_view(s, pic, 3, std.f32.PI)
+    // Fine contour lines at discontinuities in depth.
+    for i in w..(w * (h - 1)) {
+        let z = sheet.depth[i]
+        if z <= -1000000.0 { continue }
+        if z - sheet.depth[i + 1] > 38.0 || z - sheet.depth[i - 1] > 38.0 ||
+           z - sheet.depth[i + w] > 38.0 || z - sheet.depth[i - w] > 38.0 {
+            sheet.paint(i, 0x22243d, 1.0)
+        }
+    }
+    let small = image.resample(sheet.picture, 1600, 540, .Lanczos)?
+    image.png_encode(small)?
+}

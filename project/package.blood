@@ -1,0 +1,9 @@
+Package {
+    name: "bloodmodel"
+    src: "src"
+    entry: "bloodmodel.main"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+}

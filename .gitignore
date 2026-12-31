@@ -1,0 +1,16 @@
+Microsoft/
+.build/
+*.part
+designs/*-draft.json
+designs/pilot*.json
+designs/pilot/
+.tools/
+generated/
+references/*
+!references/README.md
+!references/lumi.png
+!references/sprig.png
+!references/canvas.png
+!references/vase.jpg
+bin/
+BloodModel-Windows.zip

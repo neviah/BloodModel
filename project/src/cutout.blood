@@ -1,0 +1,200 @@
+namespace bloodmodel
+
+// Sample a padded grid. Clear only the background connected to the outside
+// so white eyes and enclosed highlights on an opaque drawing survive.
+priv struct Grid {
+    w: u64
+    h: u64
+    step: f32
+    mask: Vec<bool>
+    depth: Vec<f32>
+    faces: Vec<u64>
+    edge: Map<u64, u64>
+}
+
+priv fn grid_for(pic: image.Image, limit: f32) -> Grid {
+    let longest = std.num.max(pic.w, pic.h).to_f32()
+    let step = std.num.max(1.0, longest / limit)
+    let w = (pic.w.to_f32() / step).round().to_u64() + 2
+    let h = (pic.h.to_f32() / step).round().to_u64() + 2
+    Grid { w, h, step, mask: Vec.filled(w * h, false), depth: Vec.filled(w * h, 0.0),
+        faces: Vec.filled(w * h, 0), edge: Map.new() }
+}
+
+priv fn Grid.xy(g: Grid, i: u64) -> math.Vec2 {
+    math.Vec2.new((i % g.w).to_f32() - 0.5, (i / g.w).to_f32() - 0.5).scale(g.step)
+}
+
+priv fn segment(mut g: Grid, pic: image.Image, tolerance: f32, explicit_mask: bool) -> bool {
+    let w = g.w
+    let h = g.h
+    let corners: Vec<u64> = [0, pic.w.to_u64() - 1, (pic.h.to_u64() - 1) * pic.w.to_u64(), pic.pixels.len() / 4 - 1]
+    let transparent: u64 = 0
+    for c in corners {
+        if pic.pixels[c * 4 + 3] < 96 { transparent += 1 }
+    }
+    let todo: Vec<u64> = []
+    let background = Vec.filled(w * h, false)
+    for y in 1..(h - 1) {
+        for x in 1..(w - 1) {
+            let i = y * w + x
+            let xy = g.xy(i)
+            let px = std.num.min(xy.x.to_u64(), pic.w.to_u64() - 1)
+            let py = std.num.min(xy.y.to_u64(), pic.h.to_u64() - 1)
+            let k = (py * pic.w.to_u64() + px) * 4
+            if explicit_mask && transparent < 2 {
+                g.mask[i] = pic.pixels[k] >= 128
+            } else if transparent >= 2 {
+                g.mask[i] = pic.pixels[k + 3] >= 100
+            } else {
+                g.mask[i] = true
+                let dist: f32 = 0.0
+                for j in 0..3 {
+                    // A second pass for studio gradients estimates each row from both edges.
+                    let base = if tolerance < 0.0 {
+                        let a = py * pic.w.to_u64() * 4 + j
+                        let b = a + (pic.w.to_u64() - 1) * 4
+                        let t = px.to_f32() / pic.w.to_f32()
+                        pic.pixels[a].to_f32() * (1.0 - t) + pic.pixels[b].to_f32() * t
+                    } else { pic.pixels[j].to_f32() }
+                    let delta = pic.pixels[k + j].to_f32() - base
+                    dist += delta * delta
+                }
+                background[i] = dist < tolerance.abs() || pic.pixels[k + 3] < 100
+                if background[i] && (x == 1 || x == w - 2 || y == 1 || y == h - 2) {
+                    g.mask[i] = false
+                    todo.push(i)
+                }
+            }
+        }
+    }
+    let cursor: u64 = 0
+    while cursor < todo.len() {
+        let i = todo[cursor]
+        cursor += 1
+        for j in [i - w, i - 1, i + 1, i + w] {
+            if g.mask[j] && background[j] {
+                g.mask[j] = false
+                todo.push(j)
+            }
+        }
+    }
+    let filled: u64 = 0
+    let border: u64 = 0
+    for i in 0..g.mask.len() {
+        if g.mask[i] {
+            filled += 1
+            if i % w == 1 || i % w == w - 2 || i / w == 1 || i / w == h - 2 { border += 1 }
+        }
+    }
+    filled >= 12 && border < (w + h) / 2
+}
+
+// Solve a discrete Poisson problem for squared thickness. Long narrow shapes
+// such as arms puff up less than a broad chest. Holes remain open on alpha art.
+priv fn Grid.inflate(mut g: Grid) {
+    let w = g.w
+    for pass in 0..160 {
+        for i in w..(g.mask.len() - w) {
+            if !g.mask[i] { continue }
+            let mean = (g.depth[i - 1] + g.depth[i + 1] + g.depth[i - w] + g.depth[i + w]) * 0.25
+            g.depth[i] += 1.85 * (1.0 + mean - g.depth[i])
+        }
+    }
+}
+
+priv fn Part.sample(mut p: Part, s: Scene, xy: math.Vec2, z: f32, uv: math.Vec2) {
+    p.points.push(s.point(xy.x, xy.y, z))
+    p.uv.push(math.Vec2.new(uv.x / s.width, uv.y / s.height))
+}
+
+// Reuse one rim vertex per crossed edge, on both faces. A shared rim gives
+// a closed surface even where three neighbouring cells meet diagonally.
+priv fn Grid.rim(mut g: Grid, mut p: Part, s: Scene, inside: u64, outside: u64) -> u64 {
+    let key = inside * g.mask.len() + outside
+    if g.edge.lookup(key) is .Some(index) { return index }
+    let index = p.points.len()
+    let a = g.xy(inside)
+    let b = g.xy(outside)
+    p.sample(s, a.add(b).scale(0.5), 0.0, a)
+    g.edge.insert(key, index)
+    index
+}
+
+priv fn Grid.patch(mut g: Grid, mut p: Part, s: Scene, a: u64, b: u64, c: u64) {
+    if !g.mask[a] && !g.mask[b] && !g.mask[c] { return }
+    let i = a
+    let j = b
+    let k = c
+    if g.mask[a] == g.mask[b] && g.mask[b] == g.mask[c] {
+        let x = g.faces[a]
+        let y = g.faces[b]
+        let z = g.faces[c]
+        p.tri(x, y, z)
+        p.tri(z + 1, y + 1, x + 1)
+        return
+    }
+    // Rotate so i is the single corner unlike the other two.
+    if g.mask[b] != g.mask[c] {
+        if g.mask[b] == g.mask[a] { i = c; j = a; k = b } else { i = b; j = c; k = a }
+    }
+    if g.mask[i] {
+        let x = g.faces[i]
+        let u = g.rim(mut p, s, i, j)
+        let v = g.rim(mut p, s, i, k)
+        p.tri(x, u, v)
+        p.tri(x + 1, v, u)
+    } else {
+        let y = g.faces[j]
+        let z = g.faces[k]
+        let u = g.rim(mut p, s, j, i)
+        let v = g.rim(mut p, s, k, i)
+        p.quad(u, y, z, v)
+        p.quad(u, v, z + 1, y + 1)
+    }
+}
+
+// Relax the sampling grid a little without moving the ink in UV space.
+priv fn relax(mut p: Part) {
+    for pass in 0..3 {
+        let sum = Vec.filled(p.points.len(), math.Vec3.ZERO)
+        let count = Vec.filled(p.points.len(), 0.0f32)
+        for i in 0..p.indices.len() {
+            let a = p.indices[i]
+            let b = p.indices[if i % 3 == 2 { i - 2 } else { i + 1 }]
+            sum[a] = sum[a].add(p.points[b])
+            count[a] += 1.0
+        }
+        for i in 0..p.points.len() {
+            p.points[i] = p.points[i].lerp(sum[i].scale(1.0 / count[i]), 0.33)
+        }
+    }
+}
+
+pub fn cutout(pic: image.Image) -> Scene fails { image.Error } {
+    let s = canvas(pic, 1.8)
+    let g = grid_for(pic, 200.0)
+    if !segment(mut g, pic, 2600.0, false) { return s }
+    g.inflate()
+    let p = Part { name: "Illustration", color: 0xffffff }
+    for i in 0..g.mask.len() {
+        if !g.mask[i] { continue }
+        let xy = g.xy(i)
+        let z = g.depth[i].sqrt() * g.step * 0.78
+        g.faces[i] = p.points.len()
+        p.sample(s, xy, z, xy)
+        p.sample(s, xy, -z, xy)
+    }
+    for y in 0..(g.h - 1) {
+        for x in 0..(g.w - 1) {
+            let a = y * g.w + x
+            let c = a + g.w
+            g.patch(mut p, s, a, c, a + 1)
+            g.patch(mut p, s, a + 1, c, c + 1)
+        }
+    }
+    relax(mut p)
+    s.texture = image.png_encode(pic)?
+    s.parts.push(move p)
+    s
+}
