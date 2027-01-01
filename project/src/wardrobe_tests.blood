@@ -1,5 +1,14 @@
 namespace bloodmodel
 
+test "rolled-back hem gets an outward facing binding" {
+    let s=canvas(sample_image(true),1.0)
+    s.loft("Cotton jersey",0xffffff,[row(12.0,2.0,0.0,4.0,3.0),
+        row(12.0,8.0,0.0,6.0,5.0),row(12.0,17.0,0.0,7.0,6.0),
+        row(12.0,16.8,0.0,7.2,6.1),row(12.0,18.0,0.0,7.3,6.1)])
+    wardrobe(mut s)
+    assert s.parts.len()==2 && lod_volume(s.parts[1])>0.0
+}
+
 test "wardrobe adds geometry and pigment to named locks and garments once" {
     let s=canvas(sample_image(true),1.0)
     let rows:Vec<Row> = [row(11.0,1.0,0.0,3.0,2.0),row(12.0,6.0,0.0,5.0,4.0),

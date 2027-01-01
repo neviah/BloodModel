@@ -1,0 +1,120 @@
+namespace bloodmodel
+
+priv fn reconstruct_subject(mut design:Recipe,pic:image.Image,g:Grid) {
+    if g.step<=0.0 || pic.w!=design.width || pic.h!=design.height {return}
+    relief_features(mut design,pic)
+    adaptive_body(mut design,pic,g)
+}
+
+// Trace the connected mask run containing the predicted centre. An
+// unmatched side is often an arm in front of a shirt or a skirt crossing
+// a thigh. Retain the original estimate on that side.
+priv fn trace_interval(g:Grid,x:f32,y:f32,r:f32) -> math.Vec2 {
+    let l=x-r
+    let b=x+r
+    if x<0.0 || y<0.0 || r<2.0*g.step {return math.Vec2.new(l,b)}
+    let i=(x/g.step).to_u64()+1
+    let j=(y/g.step).to_u64()+1
+    if i+1>=g.w || j+1>=g.h || !g.mask[j*g.w+i] {return math.Vec2.new(l,b)}
+    let a=i
+    let c=i
+    while a>1 && g.mask[j*g.w+a-1] {a-=1}
+    while c+1<g.w && g.mask[j*g.w+c+1] {c+=1}
+    let start=(a-1).to_f32()*g.step
+    let stop=c.to_f32()*g.step
+    let bound=std.num.min(0.35*r,1.9*g.step+0.16*r)
+    if stop-start<0.95*r {return math.Vec2.new(l,b)}
+    if (start-l).abs()<=bound {l=start}
+    if (stop-b).abs()<=bound {b=stop}
+    math.Vec2.new(l,b)
+}
+
+// Insert support loops at measured inflections or seams. A straight
+// interval with a constant material keeps its two original sections.
+priv fn evidence_loops(pic:image.Image,g:Grid,p:Piece,budget:u64) -> Vec<Vec<f32>> {
+    let rows:Vec<Vec<f32>> = []
+    let extra=0u64
+    // Correct original anchors too. Keeping them fixed while fitting
+    // intervening loops produces an alternating sawtooth on long hems.
+    let anchors=p.rows.clone()
+    for r in mut anchors {
+        let run=trace_interval(g,r[0],r[1],r[3])
+        let radius=(run.y-run.x)*0.5
+        let gain=0.73+0.27*radius/r[3]
+        r[0]=0.5*(run.y+run.x)
+        r[3]=radius
+        r[4]*=gain
+        r[5]*=gain
+    }
+    for k in 1..anchors.len() {
+        let a=anchors[k-1]
+        let b=anchors[k]
+        rows.push(a.clone())
+        if b[1]-a[1]<2.5*g.step || extra>=budget {continue}
+        let x=(a[0]+b[0])*0.5
+        let y=(a[1]+b[1])*0.5
+        let r=(a[3]+b[3])*0.5
+        if r<2.0*g.step || x<0.0 || x>=pic.w.to_f32() {continue}
+        let run=trace_interval(g,x,y,r)
+        let delta=std.num.max((run.x-x+r).abs(),(run.y-x-r).abs())
+        let contrast=0.0f32
+        for u in [-0.38f32,0.0,0.38] {
+            contrast+=(face_value(pic,a[0]+a[3]*u,a[1])-face_value(pic,b[0]+b[3]*u,b[1])).abs()
+        }
+        if delta<g.step*0.72 && contrast<114.0 {continue}
+        // Limit the curvature a single additional sample can introduce.
+        // Large discontinuities are typically occlusions by another part.
+        let weight=std.num.min(1.0,0.26*(b[1]-a[1])/std.num.max(0.001,delta))
+        let radius=r+weight*(0.5*(run.y-run.x)-r)
+        let scale=0.5*(0.73+0.27*radius/r)
+        let front=(a[4]+b[4])*scale
+        let back=(a[5]+b[5])*scale
+        rows.push([x+weight*(0.5*(run.x+run.y)-x),y,(a[2]+b[2])*0.5,radius,front,back])
+        extra+=1
+    }
+    rows.push(anchors[anchors.len()-1].clone())
+    move rows
+}
+
+// Choose radial sampling by projected circumference. Four equal quadrants
+// keep the extreme points exact. Preserve the separate front/back radii.
+priv fn adaptive_body(mut design:Recipe,pic:image.Image,g:Grid) {
+    let used=0u64
+    for p in design.parts {used+=p.rows.len()}
+    for index in 0..design.parts.len() {
+        let p=design.parts[index].clone()
+        if p.kind!="section" || p.rows.len()<3 || p.rows.len()>128 || used>=3600 {continue}
+        if p.name!="Torso" && p.name!="Head" && !p.name.starts_with("Leg") && !p.name.starts_with("Boot") {continue}
+        let peak=0.0f32
+        for row in p.rows {
+            if row.len()!=6 || row[3]<=0.0 || row[4]<=0.0 || row[5]<=0.0 {return}
+            peak=std.num.max(peak,row[3])
+        }
+        let head=p.name=="Head"
+        let boot=p.name.starts_with("Boot")
+        let rings=evidence_loops(pic,g,p,std.num.min(128-p.rows.len(),3600-used))
+        used+=rings.len()-p.rows.len()
+        let sides=4*std.num.min(22u64,(if head {12u64} else {7u64})+(peak/(4.0*g.step)).sqrt().to_u64())
+        let output:Vec<Vec<f32>> = []
+        let start=rings[0][1]
+        let span=rings[rings.len()-1][1]-start
+        if span<g.step {continue}
+        for row in rings {
+            let t=(row[1]-start)/span
+            let square=if boot {0.24*smooth_unit((t-0.28)*2.0)} else {0.0f32}
+            let loop_points:Vec<f32> = []
+            for k in 0..sides {
+                let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/sides.to_f32())
+                let depth=if sn>0.0 {row[4]} else {row[5]}
+                let x=row[0]+row[3]*cs*(1.0+square*sn*sn)
+                let z=row[2]+depth*sn*(1.0+square*cs*cs)
+                loop_points.push(x)
+                loop_points.push(row[1])
+                loop_points.push(z)
+            }
+            output.push(move loop_points)
+        }
+        design.parts[index].kind="rings"
+        design.parts[index].rows=move output
+    }
+}

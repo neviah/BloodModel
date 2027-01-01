@@ -28,8 +28,24 @@ priv fn silk_samples(p:Part,w:u64,h:f32,scale:f32) -> Part {
     move out
 }
 
+// Reflection across an individual lock. The upper and lower boundaries
+// have different curvatures, like two opposing brush strokes. An offset
+// cusp runs along the grain and a soft shoulder fades towards each edge.
+// u is transverse position (-1..1), v is height in band half-widths.
+priv fn silk_arc(u:f32,v:f32,phase:f32,blur:f32) -> f32 {
+    let skew=std.f32.sin(phase)
+    let sweep=v-0.16*skew*u
+    let end=u*u
+    let tip=std.num.max(0.0,1.0-(u-0.46*skew).abs()*6.5)
+    let upper=1.0-0.44*end+0.42*tip
+    let lower=0.80+0.64*end+0.13*skew-0.16*tip
+    let d=std.num.min(upper+sweep,lower-sweep)
+    smooth_unit(0.5+d/blur)*smooth_unit((1.0-u.abs())*6.5)
+}
+
 priv fn gloss_lock(mut p:Part,w:u64,h:f32,scale:f32,seed:f32) {
     let cap=p.name=="Crown"
+    let veil=p.name.starts_with("Back lock veil")
     let n=p.points.len()-2
     let dark=math.Vec3.new(53.0,60.0,94.0)
     let light=math.Vec3.new(87.0,99.0,141.0)
@@ -39,16 +55,32 @@ priv fn gloss_lock(mut p:Part,w:u64,h:f32,scale:f32,seed:f32) {
         let y=h-v.y/scale
         let z=v.z/scale
         let a=std.f32.TAU*(i%w).to_f32()/w.to_f32()
-        let f=if cap {a*6.0} else {a}
-        let u=std.f32.cos(f)
-        let ridge=std.f32.sin(6.0*f+seed)
-        let band=144.0-0.00148*x*x+2.8*std.f32.sin(seed+u*2.8)+1.4*ridge
-        let d=(y-band).abs()
-        let edge=8.2+2.6*std.f32.sin(seed+f*3.0)+1.3*ridge+5.8*smooth_unit((ridge-0.70)*3.4)
-        let reach=if cap {0.80*smooth_unit((53.0+z)/70.0)} else {smooth_unit((std.f32.sin(a)-0.39)*2.3)}
-        let glint=smooth_unit((edge-d)*0.78)*reach
-        let depth=if cap {1.0f32} else {0.94+0.075*std.f32.sin(a)+0.018*std.f32.sin(seed)}
-        let shade=1.0+(depth-1.0)*smooth_unit((y-92.0)/50.0)
+        let u=if cap {0.83*std.f32.sin(5.0*a+0.25)} else {std.f32.cos(a)}
+        let phase=if cap {a*4.0} else {seed}
+        let back=smooth_unit((12.0-z)/102.0)
+        let bow=smooth_unit((x.abs()-6.0)/94.0)
+        let band=142.0-13.0*bow+19.0*back+1.5*std.f32.sin(phase)+back*5.0*std.f32.sin(7.0*a)
+        let half=10.7-2.8*bow+2.0*back+1.4*std.f32.sin(phase*2.0)
+        let reach=if cap {0.85-0.55*back*smooth_unit((0.18-z/110.0)*2.0)} else {smooth_unit((std.f32.sin(a)-0.12)*2.0)}
+        let glint=silk_arc(u,(y-band)/half,phase,0.30)*reach
+        let shade=1.0
+        if veil {
+            // Smaller echo on the outer surface behind each ear.
+            let across=std.f32.sin(a)
+            let echo=silk_arc(across,(y-235.0+13.0*across)/8.0,seed,0.54)
+            glint=0.36*echo*smooth_unit((x.abs()-97.0)/10.0)
+        } else {
+            // A pair of swept divisions opens from the hairline. Evaluate
+            // in head space so the arc survives crossings between pieces.
+            let t=std.num.min(1.0,std.num.max(0.0,(y-79.0)/147.0))
+            let arc=16.0+69.0*(t*(2.0-t)).sqrt()
+            let taper=smooth_unit(t*9.0)*smooth_unit((1.0-t)*4.2)
+            let groove=taper*smooth_unit((5.8-(x.abs()-arc).abs())*0.23)*smooth_unit((z-26.0)/47.0)
+            let outside=if cap {0.0f32} else {smooth_unit((u.abs()-0.66)*3.0)}
+            let shadow=outside*smooth_unit((y-112.0)/37.0)*smooth_unit((222.0-y)/42.0)
+            shade=1.0-0.14*groove-0.09*shadow
+            glint*=1.0-0.90*groove
+        }
         p.colors.push(dark.scale(shade*(1.0-glint)).add(light.scale(glint)))
     }
     p.colors.push(dark)
@@ -79,7 +111,7 @@ priv fn strand_pigment(mut s:Scene) {
         if name.starts_with("Silk glimmer") && !p.points.is_empty() && p.points[0].y>s.scale*(s.height-250.0) {continue}
         let w=weave_width(p)
         if w>0 && p.uv.is_empty() && !name.ends_with(" wisp") &&
-           (name=="Crown" || name.starts_with("Temple") || name.starts_with("Fringe")) {
+           (name=="Crown" || name.starts_with("Temple") || name.starts_with("Fringe") || name.starts_with("Back lock veil")) {
             let lock=silk_samples(p,w,s.height,s.scale)
             gloss_lock(mut lock,w,s.height,s.scale,seed)
             parts.push(move lock)

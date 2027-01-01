@@ -1,0 +1,243 @@
+namespace bloodmodel
+
+// infer_face creates 120 columns starting at the right cheek. Interpolate
+// the visible half of each ring, then the bracketing rows in height.
+priv fn cheek_depth(r:Vec<f32>,x:f32) -> f32 {
+    // The automatically beveled, eight-sided head has a flat front.
+    if r.len()==24 {return r[8]}
+    if x>=r[0] {return r[2]}
+    for k in 1..61 {
+        let i=3*k
+        if r[i]<=x {
+            let t=(x-r[i])/std.num.max(0.00001,r[i-3]-r[i])
+            return r[i+2]+(r[i-1]-r[i+2])*t
+        }
+    }
+    r[182]
+}
+
+priv fn relief_depth(head:Piece,x:f32,y:f32) -> f32 {
+    let n=head.rows.len()
+    for k in 1..n {
+        if y>head.rows[k][1] {continue}
+        let a=head.rows[k-1]
+        let b=head.rows[k]
+        let t=std.num.max(0.0,(y-a[1])/std.num.max(0.00001,b[1]-a[1]))
+        return (1.0-t)*cheek_depth(a,x)+t*cheek_depth(b,x)
+    }
+    cheek_depth(head.rows[n-1],x)
+}
+
+// A closed relief follows the reconstructed cheek. Its inner pole is
+// embedded in the previous layer so the eyelight cannot float in profile.
+priv fn relief_lens(head:Piece,label:str,rgb:Vec<u32>,x:f32,y:f32,rx:f32,ry:f32,z:f32,depth:f32) -> Piece {
+    let rows:Vec<Vec<f32>> = []
+    for j in 1..16 {
+        let (radius,c)=std.f32.sin_cos(std.f32.PI*j.to_f32()/16.0)
+        let v=y-ry*c
+        let ring:Vec<f32> = []
+        for k in 0..32 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/32.0)
+            let u=x+radius*rx*cs
+            ring.push(u)
+            ring.push(v)
+            ring.push(relief_depth(head,u,v)+z+radius*depth*sn)
+        }
+        rows.push(move ring)
+    }
+    Piece {name:label.clone(),kind:"rings",paint:rgb.clone(),rows:move rows}
+}
+
+priv fn sampled_rgb(pic:image.Image,x:f32,y:f32) -> Vec<u32> {
+    let i=std.num.min(pic.w.to_u64()-1,std.num.max(0.0,x).to_u64())
+    let j=std.num.min(pic.h.to_u64()-1,std.num.max(0.0,y).to_u64())
+    let c=swatch(pic,i,j)
+    [c/65536,(c/256)%256,c%256]
+}
+
+// Refine each eye independently. The mass of pixels darker than the
+// neighbouring cheek estimates the centre and size of the iris. Reject
+// broad dark hair and marks too thin to support a layered eye.
+priv fn dark_patch(pic:image.Image,cx:f32,cy:f32,d:f32,span:f32) -> Vec<f32> {
+    // A broad iris can cover the first probe. Use the median of three
+    // cheek samples to reject both a dark iris and a bright sclera.
+    let a=face_value(pic,cx,cy+0.42*span)
+    let b=face_value(pic,cx,cy+0.56*span)
+    let c=face_value(pic,cx,cy+0.69*span)
+    let cheek=std.num.max(std.num.min(a,b),std.num.min(std.num.max(a,b),c))
+    let x=0.0f32
+    let y=0.0f32
+    let weight=0.0f32
+    let area=0.0f32
+    for i in 0..17 {
+        for j in 0..17 {
+            let u=(i.to_f32()-8.0)*0.055
+            let v=(j.to_f32()-6.0)*0.043
+            let contrast=cheek-face_value(pic,cx+d*u,cy+d*v)
+            if contrast<30.0 {continue}
+            x+=u*contrast
+            y+=v*contrast
+            weight+=contrast
+            area+=1.0
+        }
+    }
+    if area<9.0 || area>228.0 {return []}
+    let r=std.num.max(0.13,std.num.min(0.31,(area*0.00070).sqrt()))
+    [cx+d*x/weight,cy+d*y/weight,r*d]
+}
+
+priv fn relief_features(mut design:Recipe,pic:image.Image) {
+    let id=design.parts.len()
+    let total=0u64
+    for i in 0..design.parts.len() {
+        let p=design.parts[i]
+        if p.name=="Head" {id=i}
+        if p.name=="Smile" || p.name.starts_with("Eye ") {return}
+        total+=p.rows.len()
+    }
+    if id==design.parts.len() || total>3800 || design.parts.len()>495 {return}
+    let head=design.parts[id].clone()
+    let n=head.rows.len()
+    if head.kind!="rings" || n<20 {return}
+    let rigid=head.rows[0].len()==24
+    if !rigid && head.rows[0].len()!=360 {return}
+    let top=head.rows[0][1]
+    let height=head.rows[n-1][1]-top
+    let middle=head.rows[n/2]
+    let cx=(middle[0]+middle[if rigid {12} else {180}])*0.5
+    let r=middle[0]-cx
+    let marks=face_marks(pic,cx,top,height,r)
+    if marks.len()!=4 {return}
+    let d=marks[2]
+    let span=marks[3]-marks[1]
+    if d<6.0 || span<0.43*d || span>2.6*d {return}
+    let left=dark_patch(pic,cx-d,marks[1],d,span)
+    let right=dark_patch(pic,cx+d,marks[1],d,span)
+    if left.is_empty() || right.is_empty() {return}
+    if (left[1]-right[1]).abs()>d*0.26 || (left[2]-right[2]).abs()>d*0.14 {return}
+    let pupil=0.5*(left[2]+right[2])
+    for i in 0..2 {
+        let patch=if i==0 {left.clone()} else {right.clone()}
+        let suffix=if i==0 {""} else {" 2"}
+        let x=patch[0]
+        let y=patch[1]
+        let size=0.7*patch[2]+0.3*pupil
+        let iris=sampled_rgb(pic,x,y+0.33*size)
+        if iris[0]+iris[1]+iris[2]>600 {iris=sampled_rgb(pic,x,y)}
+        let white:Vec<u32> = [252u32,249,246]
+        let ink:Vec<u32> = [28u32,24,37]
+        design.parts.push(relief_lens(head,"Eye white$suffix",white,x,y,1.69*size,1.04*size,0.015*d,0.056*d))
+        design.parts.push(relief_lens(head,"Eye iris$suffix",iris,x,y,0.87*size,0.98*size,0.052*d,0.052*d))
+        design.parts.push(relief_lens(head,"Eye pupil$suffix",ink,x,y,0.47*size,0.61*size,0.089*d,0.036*d))
+        design.parts.push(relief_lens(head,"Eye glint$suffix",white,x-0.28*size,y-0.34*size,0.16*size,0.16*size,0.115*d,0.019*d))
+        let arc:Vec<Vec<f32>> = []
+        for j in 0..9 {
+            let q=j.to_f32()*0.25-1.0
+            let u=x+q*1.70*size
+            let v=y-size*(1.03-0.85*q*q)
+            arc.push([u,v,relief_depth(head,u,v)+0.034*d,size*(0.128-0.061*q*q)])
+        }
+        design.parts.push(Piece {name:"Eye upper lid$suffix",kind:"sweep",paint:ink.clone(),rows:move arc})
+    }
+    let lip:Vec<Vec<f32>> = []
+    for j in 0..7 {
+        let q=j.to_f32()/3.0-1.0
+        let u=cx+d*0.29*q
+        let v=marks[3]-0.025*d*q*q
+        lip.push([u,v,relief_depth(head,u,v)+0.008*d,(0.032-0.016*q*q)*d])
+    }
+    design.parts.push(Piece {name:"Smile",kind:"sweep",paint:sampled_rgb(pic,cx,marks[3]),rows:move lip})
+    hair_boundary(mut design,id,head,pic,marks)
+}
+
+// Separate hair and face pigment when the crown and the cheeks carry
+// distinct colours. Trace each meridian to the last sustained hair run
+// above the eyes and use this curve as the lower edge of a closed cap.
+priv fn hair_boundary(mut design:Recipe,id:u64,head:Piece,pic:image.Image,marks:Vec<f32>) {
+    let n=head.rows.len()
+    let cx=marks[0]
+    let d=marks[2]
+    let top=head.rows[0][1]
+    let span=marks[3]-marks[1]
+    let hair_rows:Vec<Vec<f32>> = []
+    let skin_rows:Vec<Vec<f32>> = []
+    for k in 0..5 {
+        hair_rows.push([cx,top+(marks[1]-top)*(0.21+0.055*k.to_f32()),0.0,d*0.64])
+        skin_rows.push([cx,marks[1]+span*(0.37+0.087*k.to_f32()),0.0,d*1.04])
+    }
+    let hair=section_paint(pic,hair_rows)
+    let skin=section_paint(pic,skin_rows)
+    let a=math.Vec3.new(hair[0].to_f32(),hair[1].to_f32(),hair[2].to_f32())
+    let b=math.Vec3.new(skin[0].to_f32(),skin[1].to_f32(),skin[2].to_f32())
+    if a.sub(b).length_sq()<4000.0 {return}
+    let cut:Vec<f32> = []
+    let eye_row=n/2
+    for j in 1..n {
+        if head.rows[j][1]>=marks[1] {eye_row=j;break}
+    }
+    if eye_row<8 {return}
+    if head.rows[0].len()==24 {
+        // Preserve the helmet bevels. Grow a closed outer shell down to
+        // the last crown-colored row above the eye pair.
+        let rows:Vec<Vec<f32>> = []
+        for j in 0..eye_row {
+            let row=head.rows[j].clone()
+            if cx<0.0 || cx>=pic.w.to_f32() || row[1]<0.0 || row[1]>=pic.h.to_f32() {return}
+            let color=channels(swatch(pic,cx.to_u64(),row[1].to_u64()))
+            if color.sub(a).length_sq()>color.sub(b).length_sq() {break}
+            for k in 0..8 {
+                row[3*k]=cx+(row[3*k]-cx)*1.012
+                row[3*k+1]-=0.018*d
+                row[3*k+2]*=1.012
+            }
+            rows.push(move row)
+        }
+        if rows.len()>=3 {
+            design.parts[id].paint=skin.clone()
+            design.parts.push(Piece {name:"Hair cap",kind:"rings",paint:move hair,rows:move rows})
+        }
+        return
+    }
+    for k in 0..120 {
+        let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/120.0)
+        let end=eye_row.to_f32()*0.47
+        if sn<=0.0 {
+            end=std.num.min((n-1).to_f32()*0.82,eye_row.to_f32()*1.35)
+        } else {
+            let length=0u64
+            for j in (eye_row/4)..eye_row {
+                let row=head.rows[j]
+                let x=row[k*3]
+                if x<0.0 || x>=pic.w.to_f32() || row[1]<0.0 || row[1]>=pic.h.to_f32() {continue}
+                let color=channels(swatch(pic,x.to_u64(),row[1].to_u64()))
+                if color.sub(a).length_sq()<color.sub(b).length_sq() {length+=1} else {length=0}
+                if length>=2 {end=j.to_f32()}
+            }
+            // Keep the lash line clear even if a brow was misclassified.
+            end=std.num.min(end,eye_row.to_f32()*0.85)
+            end+=0.43*eye_row.to_f32()*smooth_unit((cs.abs()-0.77)*4.5)
+        }
+        cut.push(std.num.min((n-2).to_f32(),end))
+    }
+    let rows:Vec<Vec<f32>> = []
+    for j in 0..28 {
+        let ring:Vec<f32> = []
+        for k in 0..120 {
+            let limit=(cut[(k+119)%120]+2.0*cut[k]+cut[(k+1)%120])*0.25
+            let at=limit*j.to_f32()/27.0
+            let i=at.to_u64()
+            let t=at-i.to_f32()
+            for axis in 0..3 {
+                let u=k*3+axis
+                let v=head.rows[i][u]*(1.0-t)+head.rows[i+1][u]*t
+                if axis==0 {ring.push(cx+(v-cx)*1.019)}
+                if axis==1 {ring.push(v-0.018*d)}
+                if axis==2 {ring.push(v*1.050)}
+            }
+        }
+        rows.push(move ring)
+    }
+    design.parts[id].paint=skin.clone()
+    design.parts.push(Piece {name:"Hair cap",kind:"rings",paint:move hair,rows:move rows})
+}
+

@@ -1,0 +1,70 @@
+namespace bloodmodel
+
+// Assign pixels to visible pieces before choosing the base tone. The
+// channel medians minimize absolute RGB error over supported interiors.
+priv fn interior_median(hist:Vec<u64>,start:u64,count:u64) -> u32 {
+    let sum=0u64
+    for j in 0..256 {
+        sum+=hist[start+j]
+        if 2*sum>=count {return j.to_u32()}
+    }
+    0
+}
+
+priv fn recover_palette(mut recipe:Recipe,pic:image.Image,g:Grid) {
+    let n=recipe.parts.len()
+    if n==0 || n>512 {return}
+    let s=canvas(pic,recipe.metres)
+    let has_face=false
+    for j in 0..n {
+        if recipe.parts[j].name=="Smile" {has_face=true}
+        if !recipe.parts[j].construct(pic,mut s) || s.parts.len()!=j+1 {return}
+        s.parts[j].color=(j+1).to_u32()
+    }
+    let ids=Vec.filled(g.mask.len(),0u32)
+    let _=raster_depth(s,g,mut ids)
+    let bins=Vec.filled(n*768,0u64)
+    let count=Vec.filled(n,0u64)
+    for y in 1..(g.h-1) {
+        for x in 1..(g.w-1) {
+            let i=y*g.w+x
+            let id=ids[i]
+            if id==0 || !g.mask[i] || ids[i-1]!=id || ids[i+1]!=id || ids[i-g.w]!=id || ids[i+g.w]!=id ||
+                !g.mask[i-1] || !g.mask[i+1] || !g.mask[i-g.w] || !g.mask[i+g.w] {continue}
+            let p=math.Vec2.new(x.to_f32()-0.5,y.to_f32()-0.5).scale(g.step)
+            let a=std.num.min(pic.w.to_u64()-1,p.x.to_u64())
+            let b=std.num.min(pic.h.to_u64()-1,p.y.to_u64())
+            let j=id.to_u64()-1
+            for c in 0..3 {bins[768*j+256*c+pic.pixels[4*(b*pic.w.to_u64()+a)+c].to_u64()]+=1}
+            count[j]+=1
+        }
+    }
+    for j in 0..n {
+        if count[j]<40 || recipe.parts[j].paint.len()<3 {continue}
+        let name=recipe.parts[j].name
+        if has_face && (name=="Head" || name.starts_with("Eye ") || name=="Smile" || hair_role(name)!=0) {continue}
+        for c in 0..3 {
+            recipe.parts[j].paint[c]=interior_median(bins,j*768+c*256,count[j])
+        }
+    }
+}
+
+test "an occluded body keeps its own paint behind an opaque panel" {
+    let pic=image.Image {w:80,h:80,pixels:Vec.filled(80*80*4,255)}
+    let g=grid_for(pic,100.0)
+    for i in 0..g.mask.len() {g.mask[i]=true}
+    for y in 0..80 {
+        for x in 0..80 {atlas_pixel(mut pic,x,y,if x>22 && x<58 {0x2255bb} else {0xeebb66})}
+    }
+    let parts:Vec<Piece> = []
+    for i in 0..2 {
+        let r=if i==0 {34.0f32} else {18.0f32}
+        parts.push(Piece {name:"Panel $i",kind:"oval",paint:[0,0,0,33,4],
+            rows:[[40.0,40.0,i.to_f32()*20.0,r,34.0,6.0]]})
+    }
+    let recipe=Recipe {width:80,height:80,metres:1.0,parts:move parts}
+    recover_palette(mut recipe,pic,g)
+    assert recipe.parts[0].paint[0]==238 && recipe.parts[1].paint[2]==187
+    assert recipe.parts[1].paint[3]==33
+}
+

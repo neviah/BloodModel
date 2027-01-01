@@ -15,6 +15,30 @@ Omit `-Rig designs\lumi.rig.json` for a static model. Inspect the three close-up
 - [Ear fitting](project/src/adapt_ears.blood) expects two untextured, unpainted outer shells, such as `Ear.L` and `Ear.R`. Set their material to the subject's skin color. The fit uses the ear axis and each ear's dimensions. Optional existing `Concha L` and `Concha R` details provide internal strokes. Label headsets separately. Tall animal ears and implausible placements are skipped.
 - For eye and cheek diagnostics, use two `Eye white` parts, two `Eye pupil` parts and a `Smile`. Number duplicate labels. Check the warning array in the face report. A single merged mesh cannot supply these landmarks.
 
+## Starting with a single image
+
+```powershell
+.\bloodmodel.cmd references\lumi.png -Infer figure -Complete -Facial -Fit -AutoRig -Live -Name portrait-draft
+```
+
+Use a front-facing upright subject with clear margins. The [topology pass](project/src/topology.blood) varies ring counts with part width and adds sections at supported silhouette or color changes. The [face pass](project/src/reconstruction.blood) looks for paired dark markings, a contrasting bridge, cheeks and a mouth. When supported it builds separate curved eye layers and traces the hairline. Ambiguous faces may stay plain. [Color recovery](project/src/visible_palette.blood) samples the visible interior of each part and uses median RGB values. It cannot recover hidden textures or accessories.
+
+Inspect the generated design JSON and adjust the sections, paint and landmarks before treating the draft as a finished model. Fit and rig options are applied after the editable recipe is written.
+
+## Testing expression and reconstruction
+
+Choose **Reaction** in a compatible assembly viewer. Five weighted controls curve the closed mouth and the brows respond when the rig has brow joints. This clip requires a head with two measured eyes, a lip layer and a compatible Mouth joint. It does not simulate speech.
+
+For a repeatable front-only trial, keep a previous executable under `.build`. Run in a fresh Blender background session and choose an unused seed and output label.
+
+```powershell
+blender -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python tools/panel_subjects.py -- --seed 438507
+$cases = 'juniper','slate','bay','orchid' | ForEach-Object { "generated/panel-subjects/438507/$_.glb" }
+node tools/portrait_trial.mjs new-trial .build/ink-baseline.exe @cases
+```
+
+Open `generated/new-trial/index.html` and inspect the raw measurements in `report.json`. Both executables receive the same front render and flags. The host uses the same neutral renderer and Blood scorer for both builds. It also samples stance ankles at 240 Hz over the same ground. Four other views are held back for scoring. These procedural figures test variations in dimensions and clothing within a small family of designs. They cannot establish production character quality.
+
 ## Pilot facial study
 
 Use a current source build and the local studio pilot recipe and reference. The private study files are separate from the Windows release.

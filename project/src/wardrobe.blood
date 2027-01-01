@@ -131,9 +131,13 @@ priv fn weave_shirt(mut p:Part,w:u64,jersey:bool) -> Option<Part> {
     p.colors.push(base)
     p.colors.push(base)
     let r=if horizontal && rows>=20 {rows*5/8} else {rows-3}
-    let trim=weave_binding(p,w,r)
-    if !trim.valid() {return .None}
-    .Some(move trim)
+    // An interpolated hem can turn back on itself at its last knot.
+    // Move the binding up to the nearest outward-facing section.
+    for offset in 0..std.num.min(5u64,r+1) {
+        let trim=weave_binding(p,w,r-offset)
+        if trim.valid() && lod_volume(trim)>0.0 {return .Some(move trim)}
+    }
+    .None
 }
 
 // The lining and the shell share the same displacement field. Keep the

@@ -124,6 +124,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
                 if shots.len()>1 && shots[1].cam.axis==1 {
                     infer_pack(mut recipe,shots)
                 }
+                if facial && args[1]=="figure" {
+                    reconstruct_subject(mut recipe,pic,grid)
+                    if shots.len()<=1 {recover_palette(mut recipe,pic,grid)}
+                }
             }
             let text=std.json.encode(recipe)
             let .Some(model)=from_recipe(pic,text) else {return 2}
@@ -171,6 +175,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     if facial {
         if pilot_portrait(scene) {
             face_cage(mut scene)
+            mouth_contour(mut scene)
             portrait_palette(mut scene)
             orbit(mut scene)
             ear_art(mut scene)

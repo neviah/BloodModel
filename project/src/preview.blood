@@ -113,7 +113,7 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
                     // interpolated edge only for the illustrated proof.
                     if p.color==0x353c5e && !p.colors.is_empty() && p.uv.is_empty() {
                         if tint%256>=115 {tint=0x535f88}
-                        else if tint%256>97 {tint=0x353c5e}
+                        else if tint%256>97 {tint=if kind==6 {0x41496e} else {0x353c5e}}
                     }
                     sheet.paint(pixel,tint,0.88+0.12*smooth_unit((gain.x-0.76)*5.0))
                 } else if sheet.cel {

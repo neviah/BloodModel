@@ -134,9 +134,9 @@ pub fn assembly_rig(s: Scene) -> RigSpec {
         let name=s.parts[0].name
         if s.width==768.0 && s.height==768.0 {
             if name=="Spun enamel dome" {return motor_rig()}
-            if name=="Skull and jaw" {return portrait_rig(true)}
+            if name=="Skull and jaw" {return expressive_assembly(s,portrait_rig(true))}
         }
-        if name=="Face" && s.width==748.0 && s.height==2000.0 {return portrait_rig(false)}
+        if name=="Face" && s.width==748.0 && s.height==2000.0 {return expressive_assembly(s,portrait_rig(false))}
     }
-    draft_skeleton(s)
+    expressive_assembly(s,draft_skeleton(s))
 }

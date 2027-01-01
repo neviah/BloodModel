@@ -1,0 +1,72 @@
+namespace bloodmodel
+
+test "a tall dark iris may cover the first cheek probe" {
+    let pic=image.Image {w:80,h:80,pixels:Vec.filled(80*80*4,255)}
+    for y in 26..40 {
+        for x in 35..46 {atlas_pixel(mut pic,x,y,0x202537)}
+    }
+    let patch=dark_patch(pic,40.0,30.0,20.0,22.0)
+    assert patch.len()==3 && (patch[0]-40.0).abs()<1.0
+}
+
+test "adaptive body adds silhouette support only where the mask disagrees" {
+    let pic=sample_image(true)
+    let g=grid_for(pic,64.0)
+    for y in 7..20 {for x in 6..20 {g.mask[y*g.w+x]=true}}
+    for y in [10u64,16] {
+        g.mask[y*g.w+5]=true
+        g.mask[y*g.w+20]=true
+    }
+    let torso=Piece {name:"Torso",kind:"section",paint:[32,40,80],
+        rows:[[12.0,6.0,0.0,7.0,4.0,5.0],[12.0,12.0,0.0,7.0,4.0,5.0],[12.0,18.0,0.0,7.0,4.0,5.0]]}
+    let design=Recipe {width:24,height:24,metres:1.5,parts:[torso.clone()]}
+    assert evidence_loops(pic,g,torso,1).len()==4
+    reconstruct_subject(mut design,pic,g)
+    assert design.parts[0].kind=="rings"
+    assert design.parts[0].rows.len()==5
+    assert design.parts[0].rows[1][0]==20.0
+    let s=canvas(pic,1.5)
+    assert design.parts[0].construct(pic,mut s)
+    assert s.parts[0].valid()
+    for y in 7..20 {for x in 5..21 {g.mask[y*g.w+x]=true}}
+    assert evidence_loops(pic,g,torso,40).len()==3
+}
+
+test "paired eye and mouth evidence creates curved layers on a measured face" {
+    let pic=image.Image {w:120,h:120,pixels:Vec.filled(120*120*4,255)}
+    let rows:Vec<Vec<f32>> = []
+    for k in 0..11 {rows.push([60.0,10.0+k.to_f32()*10.0,0.0,44.0,40.0,39.0])}
+    let design=Recipe {width:120,height:120,metres:1.7,parts:[Piece {name:"Head",kind:"section",paint:[255,222,187],rows:move rows}]}
+    infer_face(mut design,pic)
+    assert design.parts[0].kind=="section"
+    for y in 50..90 {
+        for x in 35..86 {
+            let eyes=y>=60 && y<=66 && ((x>=40 && x<=48) || (x>=72 && x<=80))
+            if eyes || (y>=83 && y<=84 && x>=55 && x<=65) {
+                for k in 0..3 {pic.pixels[(y*120+x)*4+k]=34}
+            }
+        }
+    }
+    infer_face(mut design,pic)
+    assert design.parts[0].kind=="rings"
+    relief_features(mut design,pic)
+    assert design.parts.len()==12 && design.parts[11].name=="Smile"
+    let s=canvas(pic,1.7)
+    for p in design.parts {assert p.construct(pic,mut s)}
+    for p in s.parts {assert p.valid()}
+    let audit=inspect_face(s)
+    assert audit.measured && audit.pupil_centres_in_front_of_skin==2
+    // A different crown colour supplies an extra contour. The neutral
+    // white image above deliberately supplied no hair evidence.
+    for y in 10..39 {
+        for x in 16..105 {
+            for k in 0..3 {pic.pixels[(y*120+x)*4+k]=48}
+        }
+    }
+    let head=design.parts[0].clone()
+    hair_boundary(mut design,0,head,pic,[60.0,60.0,16.0,83.0])
+    assert design.parts.len()==13 && design.parts[12].name=="Hair cap"
+    assert design.parts[12].paint[0]==48 && design.parts[0].paint[0]==255
+    assert design.parts[12].construct(pic,mut s)
+    assert s.parts[12].valid()
+}

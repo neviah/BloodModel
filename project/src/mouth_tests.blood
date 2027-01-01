@@ -1,0 +1,49 @@
+namespace bloodmodel
+
+test "weighted portrait reaction flexes corners independently and loops" {
+    let s=Scene {width:768.0,height:768.0,scale:0.002}
+    px_head(mut s)
+    let spec=assembly_rig(s)
+    let errors:Vec<str> = []
+    let rig=assemble_rig(s,spec,0.0,mut errors) ?? Armature {}
+    assert errors.is_empty() && rig.clips.len()==3
+    let clip=rig.clips[2]
+    assert clip.name=="Reaction"
+    let left=joint_index(rig,"LipCorner.L") ?? 0
+    let right=joint_index(rig,"LipCorner.R") ?? 0
+    let mid=joint_index(rig,"LipCentre") ?? 0
+    assert left>0 && right>0 && mid>0
+    let moved=0u64
+    for i in 0..s.parts.len() {
+        if s.parts[i].name!="Smile" {continue}
+        for w in rig.skin[i] {
+            assert (w.weights[0]+w.weights[1]-1.0).abs()<0.00001
+            if w.weights[0]>0.05 && w.weights[1]>0.05 {moved+=1}
+        }
+    }
+    assert moved>10
+    let start=performance(rig,clip,0.0)
+    let end=performance(rig,clip,1.0)
+    let smile=performance(rig,clip,0.55)
+    let doubt=performance(rig,clip,0.18)
+    assert smile[left].pos.y-start[left].pos.y>0.001
+    assert smile[right].pos.y-start[right].pos.y>0.001
+    assert smile[mid].pos.y<start[mid].pos.y
+    assert doubt[right].pos.y>doubt[left].pos.y
+    for i in 0..start.len() {assert start[i].pos.sub(end[i].pos).length_sq()<0.0000001}
+}
+
+test "lip contour retains two closed tapered ink strokes seated on the cheek" {
+    let s=Scene {width:748.0,height:2000.0,scale:0.001}
+    s.oval("Face",0xffccbb,380.0,266.0,0.0,98.0,110.0,121.0)
+    s.oval("Lip",0x775544,375.0,310.0,111.0,4.0,0.8,1.0)
+    s.oval("Lip 2",0x775544,385.0,310.0,111.0,4.0,0.8,1.0)
+    mouth_contour(mut s)
+    for i in 1..3 {
+        let p=s.parts[i]
+        assert p.valid() && p.points.len()==49*16+2
+        let tip=p.points[p.points.len()-1]
+        let z=mouth_depth(s,0,374.0+tip.x/s.scale,2000.0-tip.y/s.scale) ?? 0.0
+        assert tip.z/s.scale>z && tip.z/s.scale<z+0.5
+    }
+}

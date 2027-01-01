@@ -60,7 +60,8 @@ priv fn hair_sections(mut p:Part,w:u64,role:u8,mid:math.Vec3,span:f32,top:f32) {
     if drop<span*0.07 {return}
     let fresh=p.colors.is_empty()
     let base=weave_tint(p.color)
-    let shine=math.Vec3.new(232.0,241.0,255.0)
+    // Keep reflected light in the same color family, even on red or teal hair.
+    let shine=math.Vec3.new(232.0,241.0,255.0).scale(0.76).add(base.scale(0.24))
     let cap=role==1
     let seed=(begin.x-mid.x)*33.0/span
     let width=0.0f32
@@ -74,6 +75,10 @@ priv fn hair_sections(mut p:Part,w:u64,role:u8,mid:math.Vec3,span:f32,top:f32) {
     for r in 0..rows {
         let c=weave_mid(p,w,r)
         let t=(begin.y-c.y)/drop
+        let next=if r+1<rows {r+1} else {r-1}
+        let pitch=(weave_mid(p,w,next).y-c.y).abs()/span
+        let half=std.num.min(0.091,0.046+0.38*pitch)
+        let blur=std.num.min(1.25,0.31+pitch*7.0)
         let taper=if sculpt {1.0-(0.12+0.64*blunt)*smooth_unit((t-0.62)/0.38)} else {1.0f32}
         for k in 0..w {
             let i=r*w+k
@@ -95,11 +100,15 @@ priv fn hair_sections(mut p:Part,w:u64,role:u8,mid:math.Vec3,span:f32,top:f32) {
                 p.points[i]=c.add(v.sub(c).scale(taper*(1.0+flute-0.021*groove)))
             }
             let band=if role==3 {0.64f32} else {0.33f32}
-            let d=(h-band+x*x*0.29+strand*0.016).abs()
-            let light=smooth_unit((0.065-d)*23.0)
+            let u=if cap {std.f32.sin(6.0*angle)} else {std.f32.cos(angle)}
+            let across=if cap {angle*4.0} else {seed}
+            let glint=silk_arc(u,(h-band+x*x*0.29)/half,across,blur)
+            let roll=if cap {0.0f32} else {smooth_unit((u.abs()-0.66)*3.0)}
+            let echo=silk_arc(u,(h-band-0.46+x*0.11)/(half*0.75),across,blur)
+            let light=glint+0.25*echo
             let pigment=if fresh {base} else {p.colors[i]}
-            let blend=light*(if role==3 {0.10f32} else {0.18f32})
-            let shade=1.0-0.42*groove-0.032*(1.0-strand)
+            let blend=light*(if role==3 {0.14f32} else {0.24f32})*(1.0-groove)
+            let shade=1.0-0.38*groove-0.018*(1.0-strand)-0.13*root*roll
             let color=pigment.scale(shade*(1.0-blend)).add(shine.scale(blend))
             if fresh {p.colors.push(color)} else {p.colors[i]=color}
         }
