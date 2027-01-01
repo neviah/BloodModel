@@ -39,6 +39,7 @@ priv fn review_shape(s: Scene,pic: image.Image,stem: str)
         p.metal=0.0
         p.baked_normals=[]
     }
+    portrait_sheet(clay,pic,stem,true)?
     std.sys.Fs.write_atomic("$stem.clay.png",clay.preview(pic)?)?
 }
 

@@ -1,0 +1,156 @@
+namespace bloodmodel
+
+// The same transverse bend is shared by every panel of the fringe.
+// This is a shear in Z so it preserves the winding of the closed loft.
+// Each row records left, right, height, forward envelope and thickness.
+priv fn bang_section(left:f32,right:f32,y:f32,front:f32,thick:f32) -> Row {
+    row(0.5*(left+right),y,front-thick,0.5*(right-left),thick)
+}
+
+priv fn sweep_bang(mut s:Scene,name:str,rows:Vec<Row>) {
+    let i=s.parts.len()
+    tailored(mut s,name,0x393f60,rows,0.0)
+    let scale=s.scale
+    let axis=(380.0-s.width*0.5)*scale
+    for v in mut s.parts[i].points {
+        let x=(v.x-axis)/scale
+        // Crown cross-section is rounder near the temples. Bend the
+        // entire section including both poles onto that contour.
+        v.z-=scale*x*x*(0.0043+0.000000107*x*x)
+    }
+}
+
+// Heights and lateral edges measured on the portrait. Stagger both the
+// overlap and the rake of the free ends. The front edge rises off the
+// forehead and curves back towards the lashes in the side study.
+priv fn pilot_fringe(mut s:Scene) {
+    sweep_bang(mut s,"Fringe",[
+        bang_section(348.0,365.0,80.0,78.0,7.0),
+        bang_section(322.0,358.0,107.0,107.0,10.0),
+        bang_section(305.0,345.0,141.0,132.0,12.0),
+        bang_section(298.0,332.0,178.0,137.0,10.0),
+        bang_section(298.0,315.0,210.0,127.0,6.0),
+        bang_section(300.0,301.3,228.0,115.0,0.7)])
+    sweep_bang(mut s,"Fringe 6",[
+        bang_section(351.0,368.0,91.0,86.0,7.0),
+        bang_section(345.0,369.0,120.0,119.0,10.0),
+        bang_section(342.0,363.0,155.0,135.0,8.0),
+        bang_section(343.0,361.0,186.0,133.0,7.0),
+        bang_section(351.0,364.0,214.0,126.0,5.0),
+        bang_section(366.8,367.8,236.0,114.0,0.6)])
+    sweep_bang(mut s,"Fringe 2",[
+        bang_section(359.0,377.0,86.0,81.0,6.0),
+        bang_section(353.0,376.0,121.0,119.0,10.0),
+        bang_section(354.0,373.0,157.0,137.0,8.0),
+        bang_section(356.0,373.0,189.0,134.0,7.0),
+        bang_section(364.0,376.0,217.0,129.0,5.0),
+        bang_section(379.8,380.8,237.0,117.0,0.6)])
+    sweep_bang(mut s,"Fringe 3",[
+        bang_section(366.0,386.0,81.0,82.0,6.0),
+        bang_section(361.0,392.0,117.0,117.0,11.0),
+        bang_section(363.0,391.0,153.0,138.0,9.0),
+        bang_section(367.0,390.0,187.0,137.0,8.0),
+        bang_section(377.0,393.0,219.0,130.0,5.0),
+        bang_section(396.0,397.4,237.0,119.0,0.7)])
+    sweep_bang(mut s,"Fringe 4",[
+        bang_section(380.0,397.0,86.0,85.0,6.0),
+        bang_section(383.0,405.0,119.0,118.0,10.0),
+        bang_section(385.0,406.0,150.0,136.0,9.0),
+        bang_section(388.0,406.0,182.0,135.0,8.0),
+        bang_section(394.0,406.0,211.0,127.0,5.0),
+        bang_section(405.0,406.2,232.0,115.0,0.6)])
+    sweep_bang(mut s,"Fringe 5",[
+        bang_section(392.0,408.0,81.0,79.0,7.0),
+        bang_section(399.0,425.0,116.0,115.0,11.0),
+        bang_section(405.0,431.0,151.0,132.0,10.0),
+        bang_section(409.0,435.0,183.0,132.0,8.0),
+        bang_section(424.0,440.0,210.0,124.0,5.0),
+        bang_section(440.8,442.0,223.0,115.0,0.7)])
+    sweep_bang(mut s,"Temple fill 2",[
+        bang_section(405.0,419.0,87.0,83.0,7.0),
+        bang_section(414.0,445.0,113.0,114.0,11.0),
+        bang_section(421.0,457.0,142.0,131.0,12.0),
+        bang_section(430.0,463.0,177.0,136.0,11.0),
+        bang_section(444.0,465.0,208.0,128.0,8.0),
+        bang_section(460.0,461.3,229.0,116.0,0.7)])
+    sweep_bang(mut s,"Temple fill",[
+        bang_section(337.0,349.0,90.0,83.0,6.0),
+        bang_section(313.0,338.0,115.0,112.0,9.0),
+        bang_section(299.0,322.0,150.0,128.0,11.0),
+        bang_section(295.0,312.0,189.0,128.0,9.0),
+        bang_section(297.0,303.0,214.0,115.0,5.0),
+        bang_section(299.4,300.6,225.0,106.0,0.6)])
+}
+
+// Bend long side locks out of the cap into a near-vertical fall. The
+// leading edge follows the cheek and rolls forward over the shoulders.
+priv fn pilot_temple(mut s:Scene,name:str,sign:f32) {
+    let rows:Vec<Row> = [
+        row(36.0,79.0,31.0,8.0,9.0),row(65.0,108.0,39.0,21.0,23.0),
+        row(78.0,147.0,38.0,24.0,29.0),row(84.0,190.0,35.0,23.0,31.0),
+        row(91.0,230.0,26.0,18.0,21.0),row(94.0,280.0,25.0,15.0,21.0),
+        row(93.0,336.0,26.0,14.0,22.0),row(91.0,388.0,40.0,14.0,22.0),
+        row(89.0,430.0,73.0,16.0,20.0),row(95.0,478.0,108.0,16.0,18.0),
+        row(110.0,523.0,129.0,15.0,16.0),row(115.0,555.0,135.0,11.0,13.0),
+        row(110.0,583.0,121.0,6.0,7.0),row(103.0,602.0,112.0,0.7,0.8)]
+    for r in mut rows {r.x=380.0+sign*r.x}
+    tailored(mut s,name,0x393f60,rows,0.0)
+    // Run a face-framing panel from the outer bang to the temple.
+    // Its leading edge hugs the lash corner, with the tail buried in
+    // the long lock so the ear remains exposed below the hairline.
+    let bridge:Vec<Row> = [
+        row(72.0,106.0,53.0,7.0,11.0),row(79.0,143.0,63.0,17.0,30.0),
+        row(83.0,170.0,65.0,18.0,32.0),row(85.0,194.0,60.0,16.0,30.0),
+        row(86.0,212.0,56.0,12.0,25.0),row(87.0,224.0,49.0,9.0,24.0),
+        row(90.0,232.0,38.0,7.0,15.0),row(92.0,239.0,27.0,1.0,2.0)]
+    for r in mut bridge {r.x=380.0+r.x*sign}
+    tailored(mut s,"$name cascade",0x393f60,bridge,0.0)
+}
+
+// Bridge the cut edge of the crown and the long rear locks. The forward
+// edge curves behind the pinna, then drapes back towards the neck.
+priv fn nape_veil(mut s:Scene,name:str,sign:f32) {
+    let rows:Vec<Row> = [
+        row(83.0,129.0,-21.0,10.0,16.0),row(95.0,165.0,-28.0,20.0,40.0),
+        row(100.0,195.0,-40.0,20.0,44.0),row(101.0,212.0,-45.0,18.0,37.0),
+        row(102.0,230.0,-53.0,17.0,31.0),row(103.0,252.0,-56.0,17.0,30.0),
+        row(103.0,286.0,-58.0,17.0,33.0),row(104.0,340.0,-60.0,17.0,36.0),
+        row(108.0,389.0,-71.0,15.0,34.0),row(117.0,449.0,-101.0,11.0,23.0),
+        row(130.0,512.0,-137.0,0.7,0.9)]
+    for r in mut rows {r.x=380.0+r.x*sign}
+    tailored(mut s,name,0x363d60,rows,0.0)
+}
+
+priv fn hair_art(mut s:Scene) {
+    if s.width!=748.0 || s.height!=2000.0 || s.parts.len()<68 ||
+        s.parts[0].name!="Face" || s.parts[49].name!="Crown" ||
+        s.parts[50].name!="Fringe" || s.parts[67].name!="Parting 2" {return}
+    let out=Scene {width:s.width,height:s.height,scale:s.scale}
+    for p in s.parts {
+        let n=p.name
+        if n=="Fringe" {
+            pilot_fringe(mut out)
+            pilot_temple(mut out,"Temple",-1.0)
+            pilot_temple(mut out,"Temple 2",1.0)
+            nape_veil(mut out,"Back lock veil",-1.0)
+            nape_veil(mut out,"Back lock veil 2",1.0)
+        }
+        if n.starts_with("Fringe") || n.starts_with("Temple") ||
+            n.starts_with("Parting") || n.starts_with("Thin sidelock") {continue}
+        // These old sweeps follow the replaced strands. Keep rear flutes.
+        if n.starts_with("Hair flute") && !p.points.is_empty() && p.points[0].z>0.0 {continue}
+        if n.starts_with("Outer strand") || n.starts_with("Blue underlock") {
+            let lock=p.clone()
+            for v in mut lock.points {
+                let y=s.height-v.y/s.scale
+                if n.starts_with("Outer strand") {
+                    v.x-=(v.x-6.0*s.scale)*0.13*smooth_unit((y-200.0)/130.0)
+                } else {
+                    v.z-=s.scale*14.0*smooth_unit((350.0-y)/96.0)
+                }
+            }
+            out.parts.push(move lock)
+        } else {out.parts.push(p.clone())}
+    }
+    s.parts=out.parts.clone()
+}

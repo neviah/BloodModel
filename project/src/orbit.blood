@@ -1,0 +1,154 @@
+namespace bloodmodel
+
+// Author in half-interpupillary units. The front study has an iris
+// diameter of 53 pixels at 192 pixels between centres and a 50-pixel
+// opening. The side study shows a shallow dome under the upper lid.
+// Share the continuous offset across all of the coloured layers so
+// highlights cannot disappear into the iris at an oblique angle.
+priv fn orbit_depth(x:f32,y:f32,skin:bool) -> f32 {
+    let u=x-0.045
+    let v=y-x*0.058
+    let socket=facial_field(u,v,0.83,0.51)
+    let brow=facial_field(u-0.12,v-0.33,0.85,0.21)
+    let lower=facial_field(u+0.03,v+0.28,0.63,0.19)
+    // An iris fitted to the unmodified cheek subtends too much width
+    // from the side. Rotate the local tangent toward a forward gaze,
+    // feathering to zero at the lateral rim and the bridge of the nose.
+    let plane=0.185*x*facial_field(x,y,0.79,0.57)
+    let bone=0.028*brow+0.013*lower+plane
+    if skin {return bone-0.096*socket}
+    // A shallow convex corneal cap over a broader scleral bulge.
+    let lens=facial_field(x,y,0.52,0.48)
+    bone-0.025*socket+0.049*lens+0.023*facial_field(u,v,0.65,0.42)
+}
+
+// The almond mesh consists of paired front and rear samples surrounded
+// by edge quads. Keep the rim thin, curving the rear pole into the orbit.
+// The front already follows the curvature of the cheek. Offsetting only
+// the back retains the thin tear line at the edge of the aperture.
+priv fn seat_globe(mut p:Part,unit:f32) {
+    let n=p.points.len()/2
+    if n<12 || p.points.len()!=2*n || p.indices.len()<6 {return}
+    let w=p.indices[1]
+    if w<3 || n%w!=0 || n/w<3 || p.indices[2]!=w+1 {return}
+    let h=n/w
+    for i in 0..n {
+        let u=(i%w).to_f32()/(w-1).to_f32()
+        let v=(i/w).to_f32()/(h-1).to_f32()
+        let depth=0.014+0.355*16.0*u*(1.0-u)*v*(1.0-v)
+        let back=if p.points[i].z<p.points[i+n].z {i} else {i+n}
+        p.points[back].z-=unit*depth
+    }
+}
+
+// Matched layered eye assemblies only. Leave single-part eyes, missing
+// pairs, baked UV meshes and irregularly placed pupils unchanged.
+pub fn orbit(mut s:Scene) {
+    let marks:Vec<math.Vec3> = []
+    let count:u64=0
+    let heads:u64=0
+    for p in s.parts {
+        if p.name=="Face" || p.name=="Head" {heads+=1}
+        if p.name.starts_with("Almond sclera") {count+=1}
+        if !p.name.starts_with("Iris outline") {continue}
+        let lo=math.Vec3.splat(1.0e15)
+        let hi=lo.neg()
+        for v in p.points {
+            lo=lo.min(v)
+            hi=hi.max(v)
+        }
+        marks.push(lo.add(hi).scale(0.5))
+    }
+    if count!=2 || heads!=1 || marks.len()!=2 {return}
+    let mid=marks[0].add(marks[1]).scale(0.5)
+    let unit=(marks[0].x-mid.x).abs()
+    if unit<0.00001 || (marks[0].y-mid.y).abs()>unit*0.09 {return}
+    for p in mut s.parts {
+        let name=p.name
+        let skin=name=="Face" || name=="Head"
+        let white=name.starts_with("Almond sclera")
+        let upper=name.starts_with("Upper lashes")
+        let arc=name.starts_with("Lid shade")
+        let iris=name.starts_with("Iris outline") || name.starts_with("Azure") ||
+            name.starts_with("Sapphire") || name.starts_with("Lower light")
+        let glint=name.starts_with("Glint")
+        let pin=name.starts_with("Glint pin")
+        let pupil=name.starts_with("Pupil")
+        let brow=name.starts_with("Brow")
+        let fold=name.starts_with("Eyelid")
+        let lash=name.starts_with("Lower lash")
+        let lens=iris || glint || pupil
+        if !(skin || white || lens || arc || lid_layer(name)) || !p.uv.is_empty() {continue}
+        p.baked_normals=[]
+        if iris || white || pupil || glint || upper || arc {
+            p.colors=[]
+            p.roughness=if glint {0.12} else if iris {0.55} else {0.80}
+        }
+        if pupil {p.color=0x0f1c49}
+        if upper {p.color=0x171221}
+        if arc {p.color=0xbab7cc}
+        for v in mut p.points {
+            let x=(v.x-mid.x).abs()/unit-1.0
+            let y=(v.y-mid.y)/unit
+            let side=if v.x>mid.x {1.0f32} else {-1.0f32}
+            if skin {
+                let fade=smooth_unit(1.8+(v.z-mid.z)/unit*2.3)
+                v.z+=unit*fade*orbit_depth(x,y,true)
+                continue
+            }
+            // Tilt the outer canthus slightly and open the lower lid.
+            let edge=smooth_unit((x+0.25)*1.2)
+            let dy=if brow {0.012f32} else {0.009+0.015*edge+0.048*y}
+            v.y+=unit*dy
+            if lens {v.x-=unit*side*x*0.046}
+            v.z+=unit*orbit_depth(x,y,false)
+            // The measured pupil spans 20 of 192 pixels between iris
+            // centres. Keep its lower edge clear of the reflected crescent.
+            if pupil {
+                v.y=mid.y+unit*(0.046+0.80*(y-0.058))
+                v.x-=0.09*unit*side*x
+                let reflect=smooth_unit((0.11-y)*5.1)
+                p.colors.push(math.Vec3.new(20.0,24.0,55.0).add(math.Vec3.new(19.0,27.0,42.0).scale(reflect)))
+            }
+            if fold {v.z+=unit*0.003}
+            if upper {
+                let ridge=facial_field(x,y-0.21,0.65,0.32)
+                v.z+=unit*0.012*ridge
+                v.y+=unit*0.021*ridge
+            }
+            if glint && !pin {
+                let cx=mid.x+unit*side-unit*0.146
+                v.x-=(v.x-cx)*0.24
+                v.y+=(v.y-mid.y-unit*0.12)*0.09
+            }
+            if iris {
+                // Continuous limbal ring and a luminous lower crescent.
+                // Evaluate the same field on all the overlapping sections.
+                let u=x/0.296
+                let w=(y-0.014)/0.273
+                let r=(u*u+w*w).sqrt()
+                let light=smooth_unit((0.61-w)*0.83)
+                let limbus=smooth_unit((r-0.78)*4.9)
+                let tint=math.Vec3.new(44.0,58.0,128.0).add(math.Vec3.new(93.0,136.0,113.0).scale(light))
+                let gleam=facial_field(u,w+0.62,0.86,0.33)
+                tint=tint.add(math.Vec3.new(57.0,36.0,13.0).scale(gleam))
+                tint=tint.scale(1.0-limbus).add(math.Vec3.new(17.0,26.0,60.0).scale(limbus))
+                p.colors.push(tint.min(math.Vec3.splat(255.0)))
+            }
+            if white {
+                let shade=0.16*smooth_unit((y-0.02)*4.7)+0.11*smooth_unit((x.abs()-0.32)*4.0)
+                p.colors.push(math.Vec3.new(255.0,251.0,255.0).mul(math.Vec3.new(1.0-shade,1.0-shade,1.0-shade*0.51)))
+            }
+        }
+        if white {seat_globe(mut p,unit)}
+        // Lift only the free end of a two-knot lash above the curved
+        // white. Keep its first ring and root cap sewn to the eye.
+        if lash && p.points.len()==34 {
+            for k in 16..34 {
+                if k==32 {continue}
+                p.points[k].z+=unit*0.038
+                p.points[k].y-=unit*0.017
+            }
+        }
+    }
+}

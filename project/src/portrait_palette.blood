@@ -1,0 +1,46 @@
+namespace bloodmodel
+
+// Warm reflected light below the jaw and blend the roots of the dyed
+// underlocks into the crown. Use source positions so the tint moves with
+// the geometry. Do not disturb an unrelated model's material assignments.
+priv fn portrait_palette(mut s:Scene) {
+    if s.width!=748.0 || s.height!=2000.0 || s.parts.is_empty() || s.parts[0].name!="Face" {return}
+    let scale=s.scale
+    let height=s.height
+    for p in mut s.parts {
+        let neck=p.name=="Neck"
+        let blue=p.name.starts_with("Blue underlock")
+        // Let the binding sit below the chin instead of meeting its tip.
+        if p.name=="High collar" || p.name=="Neck binding" {
+            for v in mut p.points {
+                let y=height-v.y/scale
+                v.y-=scale*7.0*smooth_unit((392.0-y)/41.0)
+            }
+        }
+        // Keep the fringe roots in the same value range as the crown.
+        // Retain the directional pigment already present on each lock.
+        let lock=p.name=="Crown" || p.name.starts_with("Fringe") ||
+            p.name.starts_with("Temple") || p.name.starts_with("Thin sidelock")
+        if lock && p.colors.len()==p.points.len() {
+            for i in 0..p.points.len() {
+                let y=height-p.points[i].y/scale
+                let root=smooth_unit((168.0-y)/56.0)
+                let dye=math.Vec3.new(52.0,59.0,94.0)
+                let c=p.colors[i]
+                p.colors[i]=c.scale(1.0-0.68*root).add(dye.scale(0.68*root))
+            }
+        }
+        if p.name.starts_with("Silk glimmer") {p.color=0x515e87}
+        if p.name.starts_with("Concha") {p.color=0xe7a395}
+        if p.name.starts_with("Ear fold") {p.color=0x954f4a}
+        if p.name.starts_with("Helix") {p.color=0xd58776}
+        if !(neck || blue) || !p.uv.is_empty() || !p.colors.is_empty() {continue}
+        for v in p.points {
+            let y=height-v.y/scale
+            let t=if neck {smooth_unit((y-300.0)/48.0)} else {smooth_unit((y-230.0)/152.0)}
+            let a=if neck {math.Vec3.new(221.0,168.0,152.0)} else {math.Vec3.new(49.0,55.0,91.0)}
+            let b=if neck {math.Vec3.new(240.0,198.0,177.0)} else {math.Vec3.new(59.0,93.0,181.0)}
+            p.colors.push(a.scale(1.0-t).add(b.scale(t)))
+        }
+    }
+}

@@ -1,0 +1,23 @@
+namespace bloodmodel
+
+test "hair ink tapers at the root, avoids duplicate seams and leaves ear details clear" {
+    let first=ink_tag("Fringe",50)
+    let second=ink_tag("Fringe 2",51)
+    let temple=ink_tag("Temple",57)
+    let fill=ink_tag("Temple fill",58)
+    let face=ink_tag("Face",0)
+    let ear=ink_tag("Ear 2",43)
+    let cap=ink_tag("Crown",49)
+    assert first!=second && temple==fill
+    assert stroke_radius(first,cap,6.0,0.30)==0.0
+    assert stroke_radius(temple,cap,6.0,0.30)==0.0
+    assert stroke_radius(temple,cap,6.0,0.50)==0.0
+    assert stroke_radius(ink_tag("Back lock veil",63),cap,6.0,0.53)==0.0
+    assert stroke_radius(second,first,7.0,0.15)==0.0
+    assert stroke_radius(second,first,7.0,0.43)>3.0
+    assert stroke_radius(first,second,7.0,0.43)==0.0
+    assert stroke_radius(temple,fill,7.0,0.43)==0.0
+    assert stroke_radius(ear,face,7.0,0.5)==0.0
+    assert stroke_radius(ear,temple,7.0,0.5)>0.0
+    assert stroke_radius(temple,ear,-7.0,0.5)==0.0
+}

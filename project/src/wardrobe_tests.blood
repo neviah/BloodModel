@@ -1,0 +1,46 @@
+namespace bloodmodel
+
+test "wardrobe adds geometry and pigment to named locks and garments once" {
+    let s=canvas(sample_image(true),1.0)
+    let rows:Vec<Row> = [row(11.0,1.0,0.0,3.0,2.0),row(12.0,6.0,0.0,5.0,4.0),
+        row(13.0,11.0,0.0,5.0,4.0),row(14.0,16.0,0.0,4.0,3.0),row(15.0,21.0,0.0,1.0,1.0)]
+    s.loft("Back lock",0x523819,rows)
+    s.loft("Cotton jersey",0xffffff,rows)
+    s.loft("Temple rivet 0",0xb3b3b3,rows)
+    s.loft("Temple band",0xb3b3b3,rows)
+    let prev=s.parts[1].points[82]
+    wardrobe(mut s)
+    assert s.parts.len()==6
+    assert s.parts[4].name=="Back lock wisp" && s.parts[5].name=="Cotton jersey binding"
+    assert s.parts[1].points[82].sub(prev).length_sq()>0.0
+    assert s.parts[0].colors[0].x!=s.parts[0].colors[81].x
+    assert s.parts[2].colors.is_empty() && s.parts[3].colors.is_empty()
+    for p in s.parts {assert p.valid()}
+    wardrobe(mut s)
+    assert s.parts.len()==6
+}
+
+test "mantle gets a second sewn panel with anchored hem" {
+    let s=canvas(sample_image(true),1.0)
+    let rows:Vec<Vec<f32>> = []
+    for i in 0..20 {
+        let row:Vec<f32> = [0.1]
+        for j in 0..24 {
+            row.push(j.to_f32())
+            row.push(i.to_f32())
+            row.push(0.0)
+        }
+        rows.push(move row)
+    }
+    assert s.surface("Mantle",0xffffff,rows,true)
+    assert s.surface("Coat lining",0xeeeeee,rows,true)
+    let prev=s.parts[0].points[19*24+8]
+    wardrobe(mut s)
+    assert s.parts.len()==3 && s.parts[2].name=="Mantle yoke"
+    assert s.parts[0].points[19*24+8].sub(prev).length_sq()==0.0
+    let k=15*24+7
+    let n=20*24
+    let normal=s.parts[0].points[k].sub(s.parts[0].points[n+k])
+    assert s.parts[1].points[n+k].sub(s.parts[0].points[k]).dot(normal)>0.0
+    for p in s.parts {assert p.valid()}
+}

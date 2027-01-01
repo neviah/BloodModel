@@ -3,6 +3,13 @@ namespace bloodmodel
 // A small orthographic proof sheet. No GPU, viewer, web service or editor required.
 priv struct Sheet {
     cel: bool = false
+    facial: bool = false
+    focus: math.Vec3 = math.Vec3.ZERO
+    face_height: f32 = 0.0
+    clip: u64 = 0
+    ink: Vec<u8> = []
+    face_origin: Vec<f32> = []
+    face_scale: Vec<f32> = []
     picture: image.Image
     depth: Vec<f32>
     width: u64
@@ -21,7 +28,32 @@ priv fn Sheet.paint(mut sheet: Sheet, i: u64, tint: u32, gain: f32) {
     sheet.picture.pixels[j + 2] = std.num.min(255.0, (tint % 256).to_f32() * gain).to_u8()
 }
 
-priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<math.Vec3>, light: Vec<math.Vec2>) {
+// Group contiguous volumes, keeping separate tags for the overlapping bangs.
+// Only the winning fragment's tag survives. Painted glints and part lines
+// stay free of outlines even where they pass through a bright band.
+priv fn ink_tag(name:str,index:u64) -> u8 {
+    if name=="Face" || name=="Skull and jaw" || name=="Head" {return 1}
+    if name=="Crown" {return 2}
+    if name=="Neck" {return 3}
+    if name=="Ear" || name=="Ear 2" {return 4}
+    if name.starts_with("Temple") || name.starts_with("Thin sidelock") {return 5}
+    if name.starts_with("Back lock") || name=="Rear hair" || name.starts_with("Outer strand") || name.starts_with("Loose end") {return 6}
+    if name.starts_with("Blue underlock") {return 7}
+    if name.starts_with("Parting") || name.starts_with("Silk glimmer") || name.starts_with("Hair flute") {return 8}
+    if name.starts_with("Fringe") || name.starts_with("Swept bang") {return (10+index%246).to_u8()}
+    0
+}
+
+priv fn ink_hair(tag:u8) -> bool {
+    tag==2 || tag>=5
+}
+
+priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<math.Vec3>, light: Vec<math.Vec2>,kind:u8) {
+    let skin=kind==1 || kind==4
+    let hair=ink_hair(kind) && kind!=8
+    let neck=kind==3
+    let x0=(sheet.clip*sheet.panel).to_f32()
+    let x1=x0+sheet.panel.to_f32()
     for i in 0..(p.indices.len() / 3) {
         let ia = p.indices[i * 3]
         let ib = p.indices[i * 3 + 1]
@@ -33,8 +65,9 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
         let v = c.sub(a)
         let det = u.x * v.y - v.x * u.y
         if det >= -0.00001 { continue }
-        let lo = a.min(b).min(c).floor()
-        let hi = a.max(b).max(c).ceil()
+        let lo = a.min(b).min(c).floor().max(math.Vec3.new(x0,0.0,0.0))
+        let hi = a.max(b).max(c).ceil().min(math.Vec3.new(x1,sheet.height.to_f32(),0.0))
+        if lo.x>=hi.x || lo.y>=hi.y {continue}
         for y in lo.y.to_u64()..hi.y.to_u64() {
             let dy = y.to_f32() + 0.5 - a.y
             for x in lo.x.to_u64()..hi.x.to_u64() {
@@ -47,6 +80,7 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
                 let pixel = y * sheet.width + x
                 if z <= sheet.depth[pixel] { continue }
                 sheet.depth[pixel] = z
+                if !sheet.ink.is_empty() {sheet.ink[pixel]=kind}
                 let tint = p.color
                 if !p.colors.is_empty() {
                     let rgb = p.colors[ia].scale(wa).add(p.colors[ib].scale(wb)).add(p.colors[ic].scale(wc))
@@ -59,13 +93,32 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
                     tint = swatch(pic, tx, ty)
                 }
                 let gain = light[ia].scale(wa).add(light[ib].scale(wb)).add(light[ic].scale(wc))
-                if sheet.cel {
+                if neck && sheet.cel {
+                    sheet.paint(pixel,tint,0.965)
+                } else if skin && sheet.cel {
+                    // Diffuse wrap over skin keeps the chin clear of the
+                    // high-contrast cloth ramp. The glTF still uses PBR.
+                    let warm=0.048*smooth_unit((0.98-gain.x)*3.2)
+                    sheet.paint(pixel,tint,1.0-warm*0.34)
+                    for ch in 1..3 {
+                        let j=pixel*4+ch
+                        sheet.picture.pixels[j]=(sheet.picture.pixels[j].to_f32()*(1.0-warm)).to_u8()
+                    }
+                } else if hair && sheet.cel {
+                    // Preserve the painted band in the GLB and sharpen its
+                    // interpolated edge only for the illustrated proof.
+                    if p.color==0x353c5e && !p.colors.is_empty() && p.uv.is_empty() {
+                        if tint%256>=115 {tint=0x535f88}
+                        else if tint%256>97 {tint=0x353c5e}
+                    }
+                    sheet.paint(pixel,tint,0.88+0.12*smooth_unit((gain.x-0.76)*5.0))
+                } else if sheet.cel {
                     // Quantize after interpolation, so shadow boundaries
                     // cross triangle edges without following tessellation.
                     let shade:f32=if gain.x<0.795 {0.76} else if gain.x<0.90 {0.875} else {1.0}
                     sheet.paint(pixel,tint,shade)
                 } else {sheet.paint(pixel, tint, gain.x)}
-                if gain.y > 0.0 {
+                if gain.y > 0.0 && !((skin || neck) && sheet.cel) {
                     for ch in 0..3 {
                         let j = pixel * 4 + ch
                         let value = sheet.picture.pixels[j].to_f32()
@@ -79,6 +132,7 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
 }
 
 priv fn Sheet.render_view(mut sheet: Sheet, s: Scene, pic: image.Image, panel: u64, angle: f32) {
+    sheet.clip=panel
     let (sn, cs) = std.f32.sin_cos(angle)
     let lo = math.Vec3.splat(1000000.0)
     let hi = lo.neg()
@@ -95,16 +149,25 @@ priv fn Sheet.render_view(mut sheet: Sheet, s: Scene, pic: image.Image, panel: u
     let cx = w * (panel.to_f32() + 0.5)
     let base = (h + (hi.y - lo.y) * scale) * 0.5
     let offset = math.Vec3.new(cx - (hi.x + lo.x) * 0.5 * scale, base + lo.y * scale, 0.0)
+    if sheet.face_height>0.0 {
+        scale=h*0.757/sheet.face_height
+        let q=rotate_y(sheet.focus,sn,cs)
+        offset=math.Vec3.new(cx-q.x*scale,h*0.5+q.y*scale,0.0)
+    }
     for y in 0..sheet.height {
         let dy = (y.to_f32() - base) / (h * 0.026)
         for x in (panel * sheet.panel)..((panel + 1) * sheet.panel) {
             let dx = (x.to_f32() - cx) / (w * 0.32)
             let shadow = std.num.max(0.0, 1.0 - dx * dx - dy * dy)
-            sheet.paint(y * sheet.width + x, 0xf6f8ff, 1.0 - 0.055 * y.to_f32() / h - 0.12 * shadow * shadow)
+            if sheet.face_height>0.0 {sheet.paint(y*sheet.width+x,0xc7cad1,1.0)}
+            else {sheet.paint(y * sheet.width + x, 0xf6f8ff, 1.0 - 0.055 * y.to_f32() / h - 0.12 * shadow * shadow)}
         }
     }
     let lamp = math.Vec3.new(-0.40, 0.63, 0.66)
-    for p in s.parts {
+    let head_lo=sheet.height.to_f32()
+    let head_hi=0.0f32
+    for part_index in 0..s.parts.len() {
+        let p=s.parts[part_index]
         let projected: Vec<math.Vec3> = []
         let light: Vec<math.Vec2> = []
         for v in p.points {
@@ -130,8 +193,145 @@ priv fn Sheet.render_view(mut sheet: Sheet, s: Scene, pic: image.Image, panel: u
             }
             light.push(math.Vec2.new(0.84 + 0.21 * key + 0.13 * rim * rim, shine))
         }
-        sheet.draw(p, pic, projected, light)
+        let tag=if sheet.facial {ink_tag(p.name,part_index)} else {0u8}
+        if tag==1 {
+            for q in projected {
+                head_lo=std.num.min(head_lo,q.y)
+                head_hi=std.num.max(head_hi,q.y)
+            }
+        }
+        sheet.draw(p, pic, projected, light,tag)
     }
+    // Match each panel's face scale to the portrait camera. The same
+    // pressure curve then applies to full figures and close-ups alike.
+    if sheet.facial {
+        let span=std.num.max(1.0,head_hi-head_lo)
+        sheet.face_origin.push(0.5*(head_lo+head_hi)+span*0.01)
+        sheet.face_scale.push(0.757/span)
+    }
+}
+
+// Radius in supersampled pixels. Draw on one side only to avoid doubling
+// the width where a visible strand crosses another piece of hair. The ink
+// recedes at the roots and is strongest in the lower third of each bang.
+priv fn stroke_radius(a:u8,b:u8,dz:f32,t:f32) -> f32 {
+    if a==b || a==8 {return 0.0}
+    if dz>=900000.0 {return if ink_hair(a) {2.75} else {1.75}}
+    if ink_hair(a) {
+        if !ink_hair(b) {return if dz>=0.0 {2.85} else {0.0}}
+        // The cap and the nape veil share one uninterrupted volume.
+        // Their intersection is a construction seam, never a parting.
+        if b==8 || a==2 || b==2 {return 0.0}
+        if a>=10 {
+            if b>a {return 0.0}
+            return 4.2*smooth_unit((t-0.225)*6.6)*(1.0-0.30*smooth_unit((t-0.45)*7.0))
+        }
+        if a==5 && b<10 {return 2.9*smooth_unit((t-0.49)*7.0)}
+        if a==7 && b==6 {return 1.8}
+        return 0.0
+    }
+    if dz<0.0 {return 0.0}
+    if a==4 && (b==3 || ink_hair(b)) {return 1.95}
+    if a==1 && (b==3 || ink_hair(b)) {return 1.75}
+    if a==3 && ink_hair(b) {return 1.65}
+    0.0
+}
+
+// Estimate coverage from axis and diagonal samples of the *visible* layer.
+// Blending after lighting avoids outlining individual facets or highlights.
+priv fn Sheet.illustrate(mut sheet:Sheet) {
+    let w=sheet.width
+    let portrait=sheet.face_height>0.0
+    let reach=if portrait {4u64} else {1u64}
+    let offsets=[1u64,w,w-1,w+1]
+    for y in reach..(sheet.height-reach) {
+        for x in 0..w {
+            let i=y*w+x
+            let a=sheet.ink[i]
+            if a==0 || a==8 {continue}
+            let column=x%sheet.panel
+            if column<reach || column+reach>=sheet.panel {continue}
+            let panel=x/sheet.panel
+            let t=0.5+(y.to_f32()-sheet.face_origin[panel])*sheet.face_scale[panel]
+            let alpha:f32=0.0
+            for k in 0..4 {
+                let step=offsets[k]
+                let unit=if k<2 {1.0f32} else {1.414214f32}
+                for r in 1..(reach+1) {
+                    let delta=r*step
+                    let left=i-delta
+                    let right=i+delta
+                    let b=sheet.ink[left]
+                    let c=sheet.ink[right]
+                    if a==b && a==c {continue}
+                    let z=sheet.depth[i]
+                    let radius=std.num.max(stroke_radius(a,b,z-sheet.depth[left],t),stroke_radius(a,c,z-sheet.depth[right],t))
+                    let width=if portrait {radius} else {std.num.min(1.0,radius*0.34)}
+                    alpha=std.num.max(alpha,width+1.0-unit*r.to_f32())
+                    if alpha>=1.0 {break}
+                }
+                if alpha>=1.0 {break}
+            }
+            if alpha<=0.0 {continue}
+            alpha=std.num.min(alpha,1.0)
+            let tint:u32=if ink_hair(a) {0x0c1027} else {0x694343}
+            for ch in 0..3 {
+                let j=i*4+ch
+                let value=sheet.picture.pixels[j].to_f32()
+                let target=if ch==0 {tint/65536} else if ch==1 {(tint/256)%256} else {tint%256}
+                sheet.picture.pixels[j]=(value+(target.to_f32()-value)*alpha).to_u8()
+            }
+        }
+    }
+}
+
+// Balanced close-ups for the same neutral mesh. Keep sensor size fixed
+// across angles. Crop triangles on screen instead of cutting the neck.
+priv fn portrait_sheet(s:Scene,pic:image.Image,stem:str,clay:bool)
+    needs {std.sys.Fs} fails {std.sys.IoError,image.Error} {
+    let lo=math.Vec3.splat(1.0e20)
+    let hi=lo.neg()
+    for p in s.parts {
+        if p.name!="Face" && p.name!="Skull and jaw" && p.name!="Head" {continue}
+        for v in p.points {lo=lo.min(v);hi=hi.max(v)}
+    }
+    let height=hi.y-lo.y
+    if height<0.00001 {return}
+    let focus=lo.add(hi).scale(0.5).sub(math.Vec3.Y.scale(height*0.01))
+    let w:u64=3840
+    let h:u64=1440
+    let sheet=Sheet {cel:!clay,facial:s.facial && !clay,face_height:height,focus,
+        ink:Vec.filled(w*h,0),picture:image.Image {w:w.to_u32(),h:h.to_u32(),pixels:Vec.filled(w*h*4,255)},
+        depth:Vec.filled(w*h,-1000000.0),width:w,height:h,panel:w/3}
+    sheet.render_view(s,pic,0,0.0)
+    sheet.render_view(s,pic,1,0.445)
+    sheet.render_view(s,pic,2,std.f32.PI*0.5)
+    for i in (16*w)..(w*(h-2)) {
+        let z=sheet.depth[i]
+        if z<=-1000000.0 {continue}
+        if sheet.ink[i]==1 && i%1280>4 {
+            let cast=i-12*w-4
+            if ink_hair(sheet.ink[cast]) && sheet.depth[cast]>z {
+                let j=i*4
+                sheet.picture.pixels[j+1]=(sheet.picture.pixels[j+1].to_f32()*0.88).to_u8()
+                sheet.picture.pixels[j+2]=(sheet.picture.pixels[j+2].to_f32()*0.87).to_u8()
+            }
+        }
+        if sheet.ink[i]==3 && sheet.ink[i-w*12]==1 {
+            let j=i*4
+            for k in 0..3 {sheet.picture.pixels[j+k]=(sheet.picture.pixels[j+k].to_f32()*0.92).to_u8()}
+        }
+        if clay || sheet.ink[i]!=0 || i%sheet.panel==0 || i%sheet.panel==sheet.panel-1 {continue}
+        let d=1u64
+        let limit=if s.facial {64.0f32} else {25.0f32}
+        if z-sheet.depth[i+d]>limit || z-sheet.depth[i-d]>limit ||
+           z-sheet.depth[i+w*d]>limit || z-sheet.depth[i-w*d]>limit {
+            sheet.paint(i,0x202139,1.0)
+        }
+    }
+    if sheet.facial {sheet.illustrate()}
+    let suffix=if clay {"face-clay"} else {"face"}
+    std.sys.Fs.write_atomic("$stem.$suffix.png",image.png_encode(image.resample(sheet.picture,1920,720,.Lanczos)?)?)?
 }
 
 // Additional opposite three-quarter views for comparing asymmetric details.
@@ -139,21 +339,23 @@ priv fn Sheet.render_view(mut sheet: Sheet, s: Scene, pic: image.Image, panel: u
 priv fn cel_proof(s: Scene,pic: image.Image) -> Vec<u8> fails {image.Error} {
     let w:u64=4096
     let h:u64=2240
-    let sheet=Sheet {cel:true,
+    let sheet=Sheet {cel:true,facial:s.facial,
         picture:image.Image {w:w.to_u32(),h:h.to_u32(),pixels:Vec.filled(w*h*4,255)},
         depth:Vec.filled(w*h,-1000000.0),width:w,height:h,panel:w/4}
+    if sheet.facial {sheet.ink=Vec.filled(w*h,0)}
     sheet.render_view(s,pic,0,-0.54)
     sheet.render_view(s,pic,1,std.f32.PI*0.5)
     sheet.render_view(s,pic,2,std.f32.PI)
     sheet.render_view(s,pic,3,0.54)
     for i in w..(w*(h-1)) {
         let z=sheet.depth[i]
-        if z<=-1000000.0 {continue}
+        if z<=-1000000.0 || (sheet.facial && sheet.ink[i]!=0) {continue}
         if z-sheet.depth[i+1]>25.0 || z-sheet.depth[i-1]>25.0 ||
             z-sheet.depth[i+w]>25.0 || z-sheet.depth[i-w]>25.0 {
             sheet.paint(i,0x232237,1.0)
         }
     }
+    if sheet.facial {sheet.illustrate()}
     image.png_encode(image.resample(sheet.picture,2048,1120,.Lanczos)?)?
 }
 

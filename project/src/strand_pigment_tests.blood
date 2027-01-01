@@ -1,0 +1,16 @@
+namespace bloodmodel
+
+test "section highlights preserve caps and leave unrelated parts alone" {
+    let s=Scene {width:748.0,height:2000.0,scale:0.001}
+    s.oval("Face",0xffccaa,380.0,248.0,0.0,98.0,100.0,80.0)
+    s.loft("Fringe",0x333355,[row(380.0,85.0,96.0,3.0,2.0),row(380.0,123.0,100.0,14.0,6.0),
+        row(380.0,145.0,106.0,15.0,7.0),row(383.0,170.0,107.0,14.0,6.0),row(391.0,212.0,100.0,0.5,0.3)])
+    strand_pigment(mut s)
+    let p=s.parts[1]
+    assert s.parts[0].colors.is_empty() && p.valid()
+    assert p.points.len()>202 && p.colors.len()==p.points.len()
+    assert p.indices.len()==6*(p.points.len()-2)
+    let peak=0.0f32
+    for c in p.colors {peak=std.num.max(peak,c.z)}
+    assert peak>130.0
+}

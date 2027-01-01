@@ -147,6 +147,27 @@ priv fn expression_pose(r: Armature, mut pose: Vec<Posture>, phase: f32, seconds
     let x = std.f32.sin(phase * std.f32.TAU)
     let y = std.f32.sin(phase * std.f32.TAU * 2.0)
     let blink = 1.0 - smooth_unit(std.num.max(0.0, (phase - 0.68).abs() * seconds - 0.023) / 0.088)
+    // A curved lash on a separate bone closes over an inset eye. Move
+    // within the measured socket instead of using a fraction of body size.
+    if joint_index(r,"LashLine.L") is .Some(_) {
+        for side in [".L",".R"] {
+            let .Some(lid)=joint_index(r,"LashLine$side") else {continue}
+            let .Some(eye)=joint_index(r,"Eye$side") else {continue}
+            let radius=(r.joints[lid].rest.y-r.joints[eye].rest.y).abs()
+            pose[eye].size.y=1.0-0.97*blink
+            pose[eye].pos.y-=radius*0.30*blink
+            pose[eye].pos.z-=radius*1.05*blink*blink
+            pose[lid].size.y=1.0-0.65*blink
+            pose[lid].pos.y-=radius*1.30*blink
+            if joint_index(r,"Gaze$side") is .Some(i) {
+                pose[i].pos.x+=radius*0.14*x
+                pose[i].pos.y+=radius*0.04*y
+            }
+            if joint_index(r,"Brow$side") is .Some(i) {pose[i].pos.y+=radius*0.18*y}
+        }
+        if joint_index(r,"Mouth") is .Some(i) {pose[i].size.x+=0.08*x}
+        return
+    }
     for side in [".L", ".R"] {
         if joint_index(r, "Eye$side") is .Some(i) {
             pose[i].size.y = 1.0 - 0.955 * blink

@@ -1,0 +1,29 @@
+namespace bloodmodel
+
+test "orbital relief seats a convex globe and keeps the rear skull still" {
+    assert orbit_depth(0.0,0.0,true)<0.0
+    assert orbit_depth(0.0,0.0,false)>0.0
+    assert orbit_depth(1.5,0.0,true)==0.0
+    let s=canvas(sample_image(true),1.0)
+    s.oval("Face",0xffeadb,12.0,12.0,0.0,10.0,10.0,10.0)
+    for x in [8.0f32,16.0] {
+        let rows:Vec<Vec<f32>> = []
+        for i in 0..5 {
+            let y=9.0+i.to_f32()*0.5
+            rows.push([0.08,x-2.0,y,9.0,x,y,9.25,x+2.0,y,9.0])
+        }
+        assert s.surface("Almond sclera",0xffffff,rows,true)
+        s.oval("Iris outline",0x111a3c,x,10.0,9.2,1.15,1.0,0.12)
+    }
+    let old=s.parts[1].points[7].sub(s.parts[1].points[22]).length_sq()
+    orbit(mut s)
+    assert s.parts[1].points[7].sub(s.parts[1].points[22]).length_sq()>old*20.0
+    for p in s.parts {
+        assert p.valid()
+        if p.name=="Face" {continue}
+        assert p.points.len()==p.colors.len()
+        for c in p.colors {
+            assert c.is_finite() && c.x>=0.0 && c.x<=255.0 && c.y>=0.0 && c.y<=255.0 && c.z>=0.0 && c.z<=255.0
+        }
+    }
+}

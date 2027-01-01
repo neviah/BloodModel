@@ -27,6 +27,9 @@ game=0
 batch=0
 complete=0
 review=0
+sculpt=0
+facial=0
+plan=0
 profile=0
 terrain=
 pbr=0
@@ -45,6 +48,10 @@ while [[ ${1:-} == --* ]]; do
       --batch) batch=1 ;;
       --complete) complete=1 ;;
       --review) review=1 ;;
+      --plan) plan=1 ;;
+      --sculpt) sculpt=1 ;;
+      --facial) facial=1; sculpt=1; review=1 ;;
+      --assembly) rig=assembly ;;
       --profile) profile=1 ;;
       --lod) lod="${2:?Expected triangle count}"; shift ;;
       --infer) infer="${2:?Expected figure, creature or object}"; shift ;;
@@ -60,6 +67,10 @@ while [[ ${1:-} == --* ]]; do
 done
 if (( live || engines || detail )) && [[ -z "$rig" ]]; then echo 'Provide --rig FILE or --auto-rig' >&2; exit 2; fi
 extra=()
+if (( plan )); then
+    if [[ $# != 1 || -n "$infer$rig" ]]; then echo 'Use --plan IMAGE' >&2; exit 2; fi
+    set -- "$1" auto plan
+fi
 if [[ -n "$infer" ]]; then
     if [[ $# != 1 || ! "$infer" =~ ^(figure|object|creature)$ ]]; then echo 'Use --infer figure|object|creature IMAGE' >&2; exit 2; fi
     op=measure
@@ -70,6 +81,8 @@ if [[ -n "$lod" ]]; then
     if (( game )) || [[ ! "$lod" =~ ^[1-9][0-9]{0,7}$ ]]; then echo 'Choose --game or --lod COUNT' >&2; exit 2; fi
     extra+=(--lod "$lod")
 fi
+if (( sculpt )); then extra+=(--sculpt); fi
+if (( facial )); then extra+=(--facial); fi
 if (( review )); then extra+=(--review); fi
 if (( complete )); then extra+=(--complete); fi
 if (( profile )); then extra+=(--profile); fi
@@ -104,12 +117,14 @@ if [[ $# == 9 ]]; then stem="$stem-views"; fi
 if [[ "${7:-}" == on ]]; then stem="$stem-baked"; fi
 if [[ -n "$lod" ]]; then stem="$stem-$lod"; fi
 if (( complete )); then stem="$stem-complete"; fi
+if (( sculpt )); then stem="$stem-sculpt"; fi
+if (( facial )); then stem="$stem-facial"; fi
 if (( batch )); then stem="$stem-batch"; fi
 if [[ -n "$terrain" ]]; then stem="$stem-trail"; fi
 if (( game )); then stem="$stem-levels"; fi
 if (( pbr )); then stem="$stem-pbr"; fi
 for suffix in '' .side .back; do
-    for ext in png glb game.glb distance.glb design.json anatomy.json study.json mask.png match.json overlap.png views.json atlas.png studio.png clay.png cel.png live.html rig.json physics.json refine.json refine.png; do
+    for ext in png glb game.glb distance.glb design.json plan.json draft.json anatomy.json study.json mask.png match.json overlap.png views.json atlas.png studio.png clay.png cel.png face.png face-clay.png face.json live.html rig.json physics.json refine.json refine.png; do
         for arg in "$@" "${extra[@]}"; do
             if [[ "$stem$suffix.$ext" -ef "$arg" ]]; then
                 echo 'Output would overwrite an input' >&2

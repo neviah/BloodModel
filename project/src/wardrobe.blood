@@ -1,0 +1,256 @@
+namespace bloodmodel
+
+// Work in the topology of the author's sections. Each strand, cuff and
+// stitch stays attached to its parent without a projected image.
+priv fn weave_width(p:Part) -> u64 {
+    if p.indices.len()<6 || p.indices[0]!=0 || p.indices[1]!=1 || p.indices[2]<9 {return 0}
+    let w=p.indices[2]-1
+    if w<8 || w>128 || p.points.len()<w*5+2 || (p.points.len()-2)%w!=0 {return 0}
+    if p.indices.len()!=6*(p.points.len()-2) {return 0}
+    w
+}
+
+priv fn weave_mid(p:Part,w:u64,r:u64) -> math.Vec3 {
+    let mid=math.Vec3.ZERO
+    for k in 0..w {mid=mid.add(p.points[r*w+k])}
+    mid.scale(1.0/w.to_f32())
+}
+
+priv fn weave_tint(color:u32) -> math.Vec3 {
+    math.Vec3.new((color/65536).to_f32(),((color/256)%256).to_f32(),(color%256).to_f32())
+}
+
+// Plait a lighter secondary lock from the parent sections. The first few
+// rings sit inside the parent. The free end fans out and curls back in.
+priv fn weave_hair(mut p:Part,w:u64,seed:f32,rear:bool,crown:bool) -> Option<Part> {
+    let rows=(p.points.len()-2)/w
+    let base=weave_tint(p.color)
+    let sign:f32=if rear {-1.0} else {1.0}
+    let start=weave_mid(p,w,0)
+    let end=weave_mid(p,w,rows-1)
+    let height=(start.y-end.y).abs()
+    if height<0.00001 {return .None}
+    let child=Part {name:"${p.name} wisp",color:p.color,roughness:0.53}
+    let root=start
+    let tip=end
+    let drift=std.f32.sin(seed*3.1+1.0)
+    p.roughness=0.55
+    for r in 0..rows {
+        let center=weave_mid(p,w,r)
+        let u=p.points[r*w].sub(center)
+        let v=p.points[r*w+w/4].sub(center)
+        let t=r.to_f32()/(rows-1).to_f32()
+        let glint=if rear {0.59f32} else {0.45f32}
+        let phase=seed*4.91
+        for k in 0..w {
+            let a=std.f32.TAU*k.to_f32()/w.to_f32()
+            let h=(t-glint-0.032*std.f32.sin(phase+2.0*a)-0.025*std.f32.cos(3.0*a))*16.0
+            let band=1.0/(1.0+h*h)
+            let grain=std.f32.sin(phase+9.0*a+t*1.6)
+            let intensity=if crown {
+                0.86+0.05*grain+0.095*band+0.03*std.f32.sin(15.0*a+t*2.0)
+            } else {
+                0.94+0.10*t*t+0.034*grain+0.20*band
+            }
+            p.colors.push(base.scale(intensity).add(math.Vec3.splat(7.0*band)).min(math.Vec3.splat(255.0)))
+        }
+        if crown {continue}
+        let wave=std.f32.sin(t*4.9+phase)
+        let peel=smooth_unit((t-0.12)*3.9)
+        let curl=smooth_unit((t-0.57)*2.4)
+        let c=center.add(u.scale(0.42*drift+0.17*wave)).add(v.scale(sign*(0.50+0.48*peel)))
+            .add(math.Vec3.new(0.044*drift,-0.034,0.009*sign).scale(height*curl))
+        let radius=0.13+0.12*std.f32.sin(std.f32.PI*t)
+        child.ring(c,u.scale(radius),v.scale(radius*0.68),8)
+        for k in 0..8 {
+            child.colors.push(base.scale(0.89+t*0.31+0.16*std.f32.sin(k.to_f32()*0.785)).min(math.Vec3.splat(255.0)))
+        }
+        if r==0 {root=c}
+        tip=c
+    }
+    p.colors.push(base.scale(0.83))
+    p.colors.push(base)
+    if crown {return .None}
+    child.close(root,tip,8)
+    child.colors.push(base)
+    child.colors.push(base)
+    if !child.valid() {return .None}
+    .Some(move child)
+}
+
+// Build a closed annular binding, retaining the fold's exact cross-section.
+// Stitch its two edges together across the thickness, leaving the opening.
+priv fn weave_binding(p:Part,w:u64,r:u64) -> Part {
+    let trim=Part {name:"${p.name} binding",color:p.color,roughness:0.87}
+    let base=weave_tint(p.color)
+    let a=weave_mid(p,w,r)
+    let b=weave_mid(p,w,r+1)
+    for j in 0..4 {
+        let outside=j<2
+        let lo=j==0 || j==3
+        let mid=if lo {a} else {b}
+        let row=if lo {r} else {r+1}
+        let factor:f32=if outside {1.025} else {0.978}
+        for k in 0..w {
+            let delta=p.points[w*row+k].sub(mid)
+            trim.points.push(mid.add(delta.scale(factor)))
+            trim.colors.push(base.scale(if lo {0.87f32} else {0.97f32}))
+            let l=(k+1)%w
+            let next=(j+1)%4
+            trim.quad(j*w+k,j*w+l,next*w+l,next*w+k)
+        }
+    }
+    move trim
+}
+
+priv fn weave_shirt(mut p:Part,w:u64,jersey:bool) -> Option<Part> {
+    let rows=(p.points.len()-2)/w
+    let horizontal=p.name.ends_with(" L") || p.name.ends_with(" R")
+    let base=weave_tint(p.color)
+    for r in 0..rows {
+        let t=r.to_f32()/(rows-1).to_f32()
+        let mid=weave_mid(p,w,r)
+        for k in 0..w {
+            let a=std.f32.TAU*k.to_f32()/w.to_f32()
+            let idx=r*w+k
+            let v=p.points[idx].sub(mid)
+            let waves=if jersey {
+                let shoulder=std.f32.sin(a*4.0+17.0*t+1.5*std.f32.sin(a))
+                let hem=std.f32.sin(9.0*a+3.0*t)+0.57*std.f32.cos(5.0*a-6.0*t)
+                (0.9*shoulder+1.35*hem)*std.f32.sin(std.f32.PI*t)
+            } else {
+                let bend=std.f32.sin(34.0*t+3.0*std.f32.sin(a)+0.9*std.f32.cos(3.0*a))
+                let compression=smooth_unit((t-0.32)*7.0)*smooth_unit((0.85-t)*8.0)
+                (bend+0.55*std.f32.sin(18.0*t+4.0*a))*compression
+            }
+            p.points[idx]=mid.add(v.scale(1.0+waves*(if jersey {0.023f32} else {0.052f32})))
+            let shade=std.num.min(1.0,0.99+waves*0.064)
+            p.colors.push(base.scale(shade))
+        }
+    }
+    p.colors.push(base)
+    p.colors.push(base)
+    let r=if horizontal && rows>=20 {rows*5/8} else {rows-3}
+    let trim=weave_binding(p,w,r)
+    if !trim.valid() {return .None}
+    .Some(move trim)
+}
+
+// The lining and the shell share the same displacement field. Keep the
+// belt, centre piping, front facings and weighted hem stationary.
+priv fn weave_drape(mut p:Part,scale:f32) -> Option<Vec<Vec<f32>>> {
+    if p.indices.len()<6 || p.indices[2]!=p.indices[1]+1 {return .None}
+    let w=p.indices[1]
+    if w<18 || w>128 || p.points.len()%(2*w)!=0 {return .None}
+    let rows=p.points.len()/(2*w)
+    if rows<16 {return .None}
+    let base=weave_tint(p.color)
+    for side in 0..2 {
+        for r in 0..rows {
+            let t=r.to_f32()/(rows-1).to_f32()
+            let first=(side*rows+r)*w
+            let radius=p.points[first+w-1].sub(p.points[first]).length_sq().sqrt()*0.5
+            for k in 0..w {
+                let u=k.to_f32()/(w-1).to_f32()
+                let x=u*2.0-1.0
+                let anchor=smooth_unit((t-0.31)*6.0)*smooth_unit((1.0-t)*7.0)
+                    *smooth_unit((0.57-x.abs())*4.2)*smooth_unit(x.abs()*10.0)
+                let fold=std.f32.sin(25.0*x+3.0*t+1.3*std.f32.sin(x*4.0))
+                    +0.49*std.f32.sin(43.0*x-3.0*t)-0.52*std.f32.cos(16.0*t-9.0*x.abs())
+                let dir=math.Vec3.new(std.f32.sin(x*2.6),0.0,-std.f32.cos(x*2.6))
+                p.points[first+k]=p.points[first+k].add(dir.scale(anchor*fold*radius*0.040))
+                let value=std.num.min(1.0,1.0+anchor*0.077*(fold-0.45))
+                p.colors.push(base.scale(value))
+            }
+        }
+    }
+    if p.name!="Mantle" {return .None}
+    let yoke:Vec<Vec<f32>> = []
+    let span=p.points[w*2+w/4].sub(p.points[w*3-w/4-1]).length_sq().sqrt()/scale
+    if span<=0.0 {return .None}
+    let unit=span/330.0
+    for j in 0..6 {
+        let data:Vec<f32> = [2.0*unit]
+        for k in (w/4)..(w-w/4) {
+            let i=(j+2)*w+k
+            let xyz=p.points[i].add(p.points[i+w*rows]).scale(0.5/scale)
+            let t=j.to_f32()/5.0
+            let u=4.0*k.to_f32()/(w-1).to_f32()-2.0
+            data.push(xyz.x)
+            data.push(xyz.y-18.0*unit*(1.0-u.abs())*t*t)
+            data.push(xyz.z-unit*(0.8+9.0*t*(1.0-u*u)))
+        }
+        yoke.push(move data)
+    }
+    .Some(move yoke)
+}
+
+// Paired patterns with the same sampling order can share a continuous
+// inner offset. A separate, world-space scaled lining clips through bends.
+// Sew the top edge into the shell. Leave free clearance below that edge.
+priv fn weave_inside(shell:Part,mut lining:Part) {
+    if shell.points.len()!=lining.points.len() || shell.indices.len()<6 || lining.indices.len()<6 {return}
+    let w=shell.indices[1]
+    if w<18 || w!=lining.indices[1] || shell.points.len()%(w*2)!=0 {return}
+    let n=shell.points.len()/2
+    let facing=0.0f32
+    for k in 0..n {
+        let normal=shell.points[k].sub(shell.points[n+k])
+        let delta=lining.points[k].sub(shell.points[k])
+        facing+=normal.dot(delta)
+    }
+    let sign=if facing>=0.0 {1.0f32} else {-1.0f32}
+    for k in 0..n {
+        let normal=shell.points[k].sub(shell.points[n+k])
+        let mid=shell.points[k].add(shell.points[n+k]).scale(0.5)
+        let offset=if k<w {0.45f32} else {0.74f32}
+        lining.points[k]=mid.add(normal.scale(sign*offset+0.11))
+        lining.points[n+k]=mid.add(normal.scale(sign*offset-0.11))
+    }
+}
+
+pub fn wardrobe(mut s:Scene) {
+    let extra:Vec<Part> = []
+    let yoke:Vec<Vec<f32>> = []
+    let seed=0.0f32
+    let scale=s.scale
+    for p in mut s.parts {
+        if !p.colors.is_empty() || !p.uv.is_empty() {continue}
+        let n=p.name.clone()
+        if n.starts_with("Fringe glint") || n.starts_with("Side fringe glint") || n.starts_with("Side tail glint") {continue}
+        if n=="Mantle" || n=="Coat lining" {
+            if weave_drape(mut p,scale) is .Some(rows) {yoke=move rows}
+            continue
+        }
+        let w=weave_width(p)
+        if w==0 {continue}
+        let rear=n.starts_with("Back lock") || n.starts_with("Rear tress") || n=="Rear hair"
+        let temple=n=="Temple" || n=="Temple 0" || n=="Temple 1" || n=="Temple 2" || n.starts_with("Temple fill")
+        if rear || n=="Crown" || n.starts_with("Fringe") || temple ||
+           n.starts_with("Swept bang") || n.starts_with("Short fringe") || n.starts_with("Thin sidelock") ||
+           n.starts_with("Hair lock") || n.starts_with("Side fringe") || n.starts_with("Side tail") {
+            seed+=1.0
+            if weave_hair(mut p,w,seed,rear,n=="Crown" || n=="Rear hair") is .Some(child) {extra.push(move child)}
+        } else if n=="Cotton jersey" || n=="Sleeve" || n=="Sleeve 2" || n=="Sleeve L" || n=="Sleeve R" {
+            if weave_shirt(mut p,w,n=="Cotton jersey") is .Some(trim) {extra.push(move trim)}
+        }
+    }
+    for item in extra {s.parts.push(item.clone())}
+    if !yoke.is_empty() {
+        for i in 0..s.parts.len() {
+            if s.parts[i].name!="Mantle" {continue}
+            let shell=s.parts[i].clone()
+            for p in mut s.parts {
+                if p.name=="Coat lining" {weave_inside(shell,mut p)}
+            }
+            break
+        }
+        for row in mut yoke {
+            for j in 0..((row.len()-1)/3) {
+                row[1+3*j]+=s.width*0.5
+                row[2+3*j]=s.height-row[2+3*j]
+            }
+        }
+        let _=s.surface("Mantle yoke",0xeae9f5,yoke,true)
+    }
+}

@@ -1,0 +1,41 @@
+namespace bloodmodel
+
+test "illustrated ear keeps assembly labels and creates mirrored closed geometry" {
+    let s=Scene {width:748.0,height:2000.0,scale:0.000881}
+    s.oval("Face",0xffe5d3,380.0,204.0,5.0,96.0,130.0,98.0)
+    let labels=["Ear","Concha","Tragus","Ear fold","Helix"]
+    for suffix in [""," 2"] {
+        for label in labels {
+            s.oval("$label$suffix",0xffe5d3,380.0,242.0,-11.0,6.0,12.0,7.0)
+        }
+    }
+    ear_art(mut s)
+    assert s.parts.len()==11
+    for j in 0..5 {
+        let a=s.parts[j+1]
+        let b=s.parts[j+6]
+        let label=labels[j]
+        assert a.name==label && b.name=="$label 2"
+        assert a.valid() && b.valid()
+        assert a.points.len()==b.points.len()
+        // Every closed triangulated sphere has F = 2V - 4.
+        assert a.indices.len()==6*a.points.len()-12
+        assert b.indices.len()==a.indices.len()
+    }
+    let ear=s.parts[6]
+    let n=ear.points.len()
+    assert ear.colors.len()==n
+    assert ear.normals()[n-2].x>0.8
+    assert s.parts[1].normals()[n-2].x< -0.8
+    assert ear.colors[n-2].y<ear.colors[n-1].y
+    assert pinna_x(0.0,0.0,1.0)<pinna_x(8.0,0.0,0.88)
+}
+
+test "ear art skips incomplete assemblies" {
+    let s=Scene {width:748.0,height:2000.0,scale:0.000881}
+    s.oval("Face",0xffe5d3,380.0,204.0,5.0,96.0,130.0,98.0)
+    s.oval("Ear",0xffe5d3,284.0,242.0,-11.0,15.0,27.0,18.0)
+    let n=s.parts[1].points.len()
+    ear_art(mut s)
+    assert s.parts.len()==2 && s.parts[1].points.len()==n
+}

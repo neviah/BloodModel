@@ -1,0 +1,36 @@
+namespace bloodmodel
+
+test "mechanical pivots hold axles and attach fingertips rigidly" {
+    let s=Scene {width:768.0,height:768.0,scale:0.002}
+    s.oval("Spun enamel dome",0xbb9900,375.0,160.0,0.0,160.0,140.0,150.0)
+    s.oval("Left finger 0 pad",0xababab,565.0,610.0,180.0,10.0,10.0,10.0)
+    let spec=assembly_rig(s)
+    let errors:Vec<str>=[]
+    let rig=assemble_rig(s,spec,0.0,mut errors) ?? Armature {}
+    assert rig.clips.len()==2 && errors.is_empty()
+    let i=joint_index(rig,"Claw.L") ?? 0
+    assert i>0
+    for w in rig.skin[1] {assert w.ids[0]==i && w.weights[0]==1.0}
+    let p=hierarchy(rig,performance(rig,rig.clips[1],0.48))
+    let foot=joint_index(rig,"Foot.L") ?? 0
+    assert foot>0 && p[foot].pos.sub(rig.joints[foot].rest).length()<0.00001
+    assert p[i].pos.sub(rig.joints[i].rest).length()>0.05
+}
+
+test "painted gaze and curved upper lashes have separate closing controls" {
+    let s=Scene {width:768.0,height:768.0,scale:0.002}
+    s.oval("Skull and jaw",0xfedcba,384.0,98.0,0.0,40.0,41.0,40.0)
+    s.oval("Lid R",0x332211,366.0,95.0,40.0,5.0,1.0,0.4)
+    s.oval("Iris R",0x335522,366.0,100.0,40.0,4.0,3.0,0.5)
+    let spec=assembly_rig(s)
+    let errors:Vec<str>=[]
+    let rig=assemble_rig(s,spec,0.0,mut errors) ?? Armature {}
+    assert rig.clips.len()==2 && errors.is_empty()
+    let lid=joint_index(rig,"LashLine.R") ?? 0
+    let eye=joint_index(rig,"Eye.R") ?? 0
+    let gaze=joint_index(rig,"Gaze.R") ?? 0
+    assert lid>0 && gaze>0 && eye>0
+    assert rig.skin[1][0].ids[0]==lid && rig.skin[2][0].ids[0]==gaze
+    let blink=performance(rig,rig.clips[0],0.68)
+    assert blink[eye].size.y<0.05 && blink[lid].size.y>0.3
+}

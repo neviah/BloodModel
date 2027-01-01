@@ -1,0 +1,142 @@
+namespace bloodmodel
+
+// Named attachments use the source canvas, before grounding. Rigid shells
+// pivot about the axle and soft sleeves share the same weights as their trim.
+priv fn attach_labels(mut spec:RigSpec,labels:Vec<str>,ids:Vec<str>,mode:str,width:f32) {
+    spec.bindings.push(BindSpec {parts:labels.clone(),joints:ids.clone(),mode:mode.clone(),width})
+}
+
+priv fn mount_labels(mut spec:RigSpec,labels:Vec<str>,joint:str) {
+    attach_labels(mut spec,labels,[joint.clone()],"rigid",1.0)
+}
+
+priv fn gesture(mut clip:ClipSpec,id:str,x:f32,y:f32,z:f32,swing:f32) {
+    let frames:Vec<Vec<f32>>=[
+        [0.0,0.0,0.0,0.0,0.0,0.0,0.0],
+        [0.32,x,y,z-swing,0.0,0.0,0.0],
+        [0.48,x,y,z+swing,0.0,0.0,0.0],
+        [0.63,x,y,z-swing,0.0,0.0,0.0],
+        [0.76,x,y,z+0.7*swing,0.0,0.0,0.0],
+        [1.0,0.0,0.0,0.0,0.0,0.0,0.0]]
+    clip.tracks.push(MotionTrack {joint:id.clone(),frames:move frames})
+}
+
+priv fn motor_rig() -> RigSpec {
+    let r=RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
+    place(mut r,"Hips","",math.Vec3.new(378.0,511.0,0.0),"bone")
+    place(mut r,"Head","Hips",math.Vec3.new(378.0,301.0,0.0),"bone")
+    for side in [".L",".R"] {
+        let positive=side==".L"
+        let a:f32=if positive {1.0} else {-1.0}
+        let label=if positive {"Left"} else {"Right"}
+        place(mut r,"Servo$side","Head",math.Vec3.new(345.0+a*106.0,82.0,if positive {180.0} else {139.0}),"bone")
+        place(mut r,"Arm$side","Hips",math.Vec3.new(378.0+a*96.0,358.0,0.0),"bone")
+        place(mut r,"Elbow$side","Arm$side",math.Vec3.new(377.0+a*148.0,458.0,-20.0),"bone")
+        place(mut r,"Claw$side","Elbow$side",math.Vec3.new(381.0+a*180.0,if positive {504.3} else {510.0},65.0),"bone")
+        place(mut r,"Thigh$side","Hips",math.Vec3.new(378.0+a*102.0,511.0,0.0),"bone")
+        place(mut r,"Shin$side","Thigh$side",math.Vec3.new(376.0+a*110.0,601.0,20.0),"bone")
+        place(mut r,"Foot$side","Shin$side",math.Vec3.new(377.0+a*102.0,705.0,10.0),"bone")
+        mount_labels(mut r,["$label brow"],"Servo$side")
+        mount_labels(mut r,["$label optical","$label lens","$label servo","$label convex","$label graphite"],"Head")
+        mount_labels(mut r,["$label polished","$label bushing","=$label shoulder","$label elbow"],"Arm$side")
+        mount_labels(mut r,["$label forearm","$label cuff"],"Elbow$side")
+        mount_labels(mut r,["$label gauntlet","$label metacarpal","$label finger","$label opposing","$label thumb"],"Claw$side")
+        mount_labels(mut r,["$label femur","$label knee"],"Thigh$side")
+        mount_labels(mut r,["$label greave","$label ankle"],"Shin$side")
+        mount_labels(mut r,["$label sole","$label toe"],"Foot$side")
+    }
+    mount_labels(mut r,["Spun","Temple","Lower bumper","Bumper"],"Head")
+    mount_labels(mut r,["*"],"Hips")
+    let scan=ClipSpec {name:"Scan",style:"custom",seconds:3.6,intensity:1.0,wind:0.0,tracks:[]}
+    scan.tracks.push(MotionTrack {joint:"Head",frames:[
+        [0.0,0.0,0.0,0.0,0.0,0.0,0.0],[0.27,2.0,-22.0,1.0,0.0,0.0,0.0],
+        [0.67,-1.0,25.0,-1.0,0.0,0.0,0.0],[1.0,0.0,0.0,0.0,0.0,0.0,0.0]]})
+    gesture(mut scan,"Servo.L",0.0,0.0,7.0,3.0)
+    gesture(mut scan,"Servo.R",0.0,0.0,-6.0,-3.0)
+    let lift=ClipSpec {name:"Signal",style:"custom",seconds:2.8,intensity:1.0,wind:0.0,tracks:[]}
+    gesture(mut lift,"Head",0.0,14.0,-1.0,0.0)
+    gesture(mut lift,"Arm.L",-14.0,0.0,30.0,1.0)
+    gesture(mut lift,"Elbow.L",-48.0,0.0,1.0,0.0)
+    gesture(mut lift,"Claw.L",0.0,0.0,0.0,10.0)
+    gesture(mut lift,"Servo.L",0.0,0.0,-8.0,2.0)
+    gesture(mut lift,"Arm.R",0.0,0.0,-8.0,0.0)
+    r.clips.push(move scan)
+    r.clips.push(move lift)
+    move r
+}
+
+priv fn portrait_rig(pix:bool) -> RigSpec {
+    let r=RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
+    let cx=if pix {384.0f32} else {380.0f32}
+    let scale=if pix {1.0f32} else {2.5f32}
+    place(mut r,"Hips","",math.Vec3.new(cx,if pix {381.0} else {906.0},0.0),"bone")
+    place(mut r,"Spine","Hips",math.Vec3.new(cx,if pix {306.0} else {756.0},0.0),"bone")
+    place(mut r,"Chest","Spine",math.Vec3.new(cx,if pix {200.0} else {498.0},0.0),"bone")
+    place(mut r,"Head","Chest",math.Vec3.new(cx,if pix {133.0} else {331.0},0.0),"bone")
+    place(mut r,"Mouth","Head",if pix {math.Vec3.new(cx,126.5,45.0)} else {math.Vec3.new(cx,310.0,111.0)},"bone")
+    for side in [".L",".R"] {
+        let a:f32=if side==".L" {1.0} else {-1.0}
+        let eye=if pix {math.Vec3.new(cx+a*18.4,100.1,41.0)} else {math.Vec3.new(cx+a*48.0,242.0,102.0)}
+        place(mut r,"Eye$side","Head",eye,"bone")
+        place(mut r,"Gaze$side","Eye$side",eye,"bone")
+        place(mut r,"LashLine$side","Head",eye.sub(math.Vec3.Y.scale(if pix {5.5} else {12.0})),"bone")
+        place(mut r,"Brow$side","Head",eye.sub(math.Vec3.Y.scale(if pix {16.0} else {31.0})),"bone")
+        let shoulder=if pix {math.Vec3.new(cx+a*65.0,181.0,3.0)} else {math.Vec3.new(cx+a*147.0,456.0,-35.0)}
+        let elbow=if pix {math.Vec3.new(cx+a*148.0,175.0,3.0)} else {math.Vec3.new(cx+a*203.0,684.0,-45.0)}
+        let wrist=if pix {math.Vec3.new(cx+a*235.0,175.0,4.0)} else {math.Vec3.new(cx+a*264.0,960.0,-9.0)}
+        place(mut r,"UpperArm$side","Chest",shoulder,"bone")
+        place(mut r,"Forearm$side","UpperArm$side",elbow,"bone")
+        place(mut r,"Hand$side","Forearm$side",wrist,"bone")
+        let dx=if pix {a*35.2} else {a*83.0}
+        place(mut r,"Thigh$side","Hips",math.Vec3.new(cx+dx,if pix {384.0} else {950.0},8.0),"bone")
+        place(mut r,"Shin$side","Thigh$side",math.Vec3.new(cx+dx,if pix {534.0} else {1370.0},5.0),"bone")
+        place(mut r,"Foot$side","Shin$side",math.Vec3.new(cx+dx,if pix {702.0} else {1825.0},0.0),"bone")
+    }
+    mount_labels(mut r,["Porcelain sclera","Almond sclera","Lid shade","Lower lash","Lower lid","Eyelid"],"Eye")
+    mount_labels(mut r,["Lid","Lash","Upper lashes"],"LashLine")
+    mount_labels(mut r,["Limbal rim","Iris","Sapphire","Azure","Lower light","Pupil","Glint","Spark","Catchlight","Amber"],"Gaze")
+    mount_labels(mut r,["Brow","Eyebrow"],"Brow")
+    mount_labels(mut r,["Smile","Lower lip","Lip"],"Mouth")
+    mount_labels(mut r,["Face","Skull","Ear","Nose","Concha","Tragus","Helix","Crown","Parting","Swept","Short fringe","Fringe"],"Head")
+    // Distribute the lower ends of long hair toward the chest, keeping
+    // the roots and crown attached to the moving head.
+    attach_labels(mut r,["Rear","Temple","Flyaway","Back lock","Thin sidelock","Outer strand","Blue","Loose end","Silk glimmer","Hair flute","Wind strand","Inner lock"],["Head","Chest"],"bones",41.0*scale)
+    attach_labels(mut r,["Neck"],["Chest","Head"],"bones",18.0*scale)
+    mount_labels(mut r,["Glove","Thumb","Finger","Fingertip"],"Hand")
+    attach_labels(mut r,["Arm","Sleeve","Shoulder","Cuff","Snap","Patch","Unit","Insignia","Royal","Cord","Lace stop"],["UpperArm","Forearm","Hand"],"bones",21.0*scale)
+    mount_labels(mut r,["Boot","Lace","Eyelet","Toe","Tread","Tongue","Instep","Heel","Sole","Grommet","Sneaker","Lacing","Rubber","Side tape","Sock"],"Foot")
+    attach_labels(mut r,["Trousers","Leg","Thigh","Knee","Reflector","Side panel"],["Thigh","Shin","Foot"],"bones",26.0*scale)
+    attach_labels(mut r,["Mantle","Coat","Back centre","Weighted coat","Rolled facing","Facing","Hem tab","Half belt","Welt","Belt tab","Midriff","Cotton","Folded hem","Topstitch"],["Hips","Spine","Chest"],"bones",54.0*scale)
+    mount_labels(mut r,["Rib","High collar","Flight","Chest","Harness","Folded lapel","Collar","Lapel"],"Chest")
+    mount_labels(mut r,["*"],"Hips")
+    let idle=ClipSpec {name:"Observe",style:"idle",seconds:3.4,intensity:0.58,wind:0.0,tracks:[]}
+    let greet=ClipSpec {name:"Greeting",style:"idle",seconds:2.8,intensity:0.24,wind:0.0,tracks:[]}
+    gesture(mut greet,"Head",2.0,7.0,-3.0,0.6)
+    if pix {
+        gesture(mut greet,"UpperArm.L",0.0,-10.0,-19.0,0.0)
+        gesture(mut greet,"Forearm.L",0.0,0.0,75.0,5.0)
+        gesture(mut greet,"Hand.L",0.0,0.0,12.0,15.0)
+        gesture(mut greet,"UpperArm.R",0.0,0.0,27.0,0.0)
+    } else {
+        gesture(mut greet,"UpperArm.L",-9.0,0.0,9.0,0.0)
+        gesture(mut greet,"Forearm.L",-51.0,0.0,9.0,3.0)
+        gesture(mut greet,"Hand.L",-8.0,0.0,6.0,7.0)
+    }
+    r.clips.push(move idle)
+    r.clips.push(move greet)
+    move r
+}
+
+// Only activate measured pivots when canvas AND assembly names agree.
+// Keep the general automatic rig for other designs.
+pub fn assembly_rig(s: Scene) -> RigSpec {
+    if !s.parts.is_empty() {
+        let name=s.parts[0].name
+        if s.width==768.0 && s.height==768.0 {
+            if name=="Spun enamel dome" {return motor_rig()}
+            if name=="Skull and jaw" {return portrait_rig(true)}
+        }
+        if name=="Face" && s.width==748.0 && s.height==2000.0 {return portrait_rig(false)}
+    }
+    draft_skeleton(s)
+}

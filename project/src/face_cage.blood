@@ -1,0 +1,199 @@
+namespace bloodmodel
+
+// Orthographic jaw landmarks. The first station is below the orbit. Each
+// following station lies six reference pixels lower. Coordinates are local
+// to the facial midline and measured in the author's working grid.
+pub struct JawCage {
+    cx:f32
+    top:f32
+    step:f32
+    // Front half-width, z of widest cheek, z under the chin, facial plane.
+    rings:Vec<Vec<f32>>
+    // Profile nose, philtrum and lips have double the sampling density.
+    profile:Vec<f32>
+}
+
+// Manual landmarks from the front, turned and profile face reference.
+// y = 34 + image_y/2. Front centre 321, profile origin 1616, diagonal
+// centre ~950 at 24 degrees. For example y=310 has a 111px frontal span
+// in the working grid. Moving the widest arc forward until the diagonal
+// tangent contacts the cheek preserves the near-side jaw at oblique yaw.
+priv fn pilot_jaw() -> JawCage {
+    JawCage {cx:380.0,top:252.0,step:6.0,rings:[
+        [93.5,9.0,-89.0,111.0],[91.0,13.0,-85.0,113.0],
+        [87.9,17.0,-81.0,114.0],[84.1,21.5,-76.0,115.0],
+        [79.7,25.5,-71.0,116.0],[76.1,29.0,-64.0,116.0],
+        [72.5,32.5,-56.0,116.0],[68.7,36.0,-45.0,115.0],
+        [64.5,40.0,-32.0,113.0],[59.9,44.5,-17.0,111.0],
+        [54.0,49.0,0.0,108.0],[47.2,55.0,18.0,105.0],
+        [39.7,61.0,34.0,102.0],[31.6,67.5,49.0,100.0],
+        [22.5,74.5,62.0,98.0],[12.0,82.0,75.0,96.0],
+        [1.0,89.0,88.0,90.0]],
+        profile:[111.0,112.3,114.0,116.1,118.7,121.6,125.1,129.6,
+                 131.5,129.4,126.0,122.8,120.2,118.3,117.4,117.9,
+                 117.2,115.0,112.75,110.0,110.0,109.0,106.0,103.5,
+                 102.3,101.3,100.3,99.4,98.4,97.4,96.1,93.6,90.0]}
+}
+
+priv fn jaw_sample(c:JawCage,t:f32,k:u64) -> f32 {
+    let u=if k==4 {2.0*t} else {t}
+    let last=if k==4 {c.profile.len()-1} else {c.rings.len()-1}
+    let j=std.num.min(last-1,u.to_u64())
+    let i=if j>0 {j-1} else {0}
+    let l=std.num.min(last,j+2)
+    let f=u-j.to_f32()
+    if k==4 {return curve_value(c.profile[i],c.profile[j],c.profile[j+1],c.profile[l],f)}
+    curve_value(c.rings[i][k],c.rings[j][k],c.rings[j+1][k],c.rings[l][k],f)
+}
+
+// Parametric mandibular arch. Preserve the nose and lip profiles only
+// near the facial meridian, leaving continuous cheek curvature laterally.
+priv fn jaw_point(c:JawCage,t:f32,sn:f32,cs:f32) -> math.Vec3 {
+    let x=cs*jaw_sample(c,t,0)
+    let last=(c.rings.len()-2).to_f32()
+    let roll=std.num.max(0.0,t-last)
+    let y=c.top+(t+0.66*roll*roll*(1.0-roll))*c.step
+    let side=jaw_sample(c,t,1)
+    let base=jaw_sample(c,t,3)
+    let rear=jaw_sample(c,t,2)
+    let ridge=jaw_sample(c,t,4)
+    let r=(1.68+0.85*smooth_unit((t-5.0)/4.0))*c.step
+    let u=x/r
+    let weight=smooth_unit(sn)/(1.0+u*u+0.25*u*u*u*u)
+    let z=if sn>=0.0 {side+sn*(base-side)+(ridge-base)*weight}
+        else {side+sn*(side-rear)}
+    math.Vec3.new(c.cx+x,y,z)
+}
+
+// Rebuild the lower mesh independently of the source ring spacing.
+// Subdivide more densely across the lips, nasal tip and chin roll.
+pub fn fit_jaw(mut s:Scene,index:u64,w:u64,c:JawCage) -> bool {
+    if index>=s.parts.len() || w<16 || w>256 || w%4!=0 || c.rings.len()<8 || c.rings.len()>128 ||
+       !c.top.is_finite() || !c.cx.is_finite() || !c.step.is_finite() || c.step<0.01 ||
+       !s.scale.is_finite() || s.scale<=0.0 ||
+       c.profile.len()!=2*c.rings.len()-1 {return false}
+    for r in c.rings {
+        if r.len()!=4 || r[0]<=0.0 || r[1]<=r[2] || r[3]<=r[1] {return false}
+        for x in r {if !x.is_finite() {return false}}
+    }
+    for z in c.profile {if !z.is_finite() {return false}}
+    let old=s.parts[index].clone()
+    if old.points.len()<w*4+2 || (old.points.len()-2)%w!=0 || !old.uv.is_empty() || !old.valid() {return false}
+    let count=(old.points.len()-2)/w
+    if count>512 || old.indices.len()<3 || old.indices[2]!=w+1 {return false}
+    for j in 1..count {if old.points[j*w].y>=old.points[(j-1)*w].y {return false}}
+    let head=Part {name:old.name.clone(),color:old.color,roughness:old.roughness,metal:old.metal,finish:old.finish}
+    let colored=old.colors.len()==old.points.len()
+    let first:u64=0
+    while first<count && s.height-old.points[w*first].y/s.scale<c.top+c.step*0.55 {
+        for k in 0..w {
+            let j=first*w+k
+            head.points.push(old.points[j])
+            if colored {head.colors.push(old.colors[j])}
+        }
+        first+=1
+    }
+    if first<2 || first+1>=count {return false}
+    let levels:Vec<f32> = []
+    for j in 0..(c.rings.len()-1) {
+        let div:u64=if j<2 {3} else if j<5 || (j>=8 && j<=11) || j>=14 {6} else {4}
+        for i in 1..=div {
+            let t=j.to_f32()+i.to_f32()/div.to_f32()
+            if c.top+t*c.step>s.height-old.points[(first-1)*w].y/s.scale+0.35 {levels.push(t)}
+        }
+    }
+    let oldj=first-1
+    for t in levels {
+        let y=c.top+t*c.step
+        while oldj+2<count && s.height-old.points[(oldj+1)*w].y/s.scale<y {oldj+=1}
+        let a=s.height-old.points[oldj*w].y/s.scale
+        let b=s.height-old.points[(oldj+1)*w].y/s.scale
+        let f=std.num.max(0.0,std.num.min(1.0,(y-a)/std.num.max(0.00001,b-a)))
+        for k in 0..w {
+            let u=oldj*w+k
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/w.to_f32())
+            let q=jaw_point(c,t,sn,cs)
+            let src=old.points[u].scale(1.0-f).add(old.points[u+w].scale(f))
+            let mix=smooth_unit((t-0.45)/4.55)
+            let v=src.scale(1.0-mix).add(s.point(q.x,q.y,q.z).scale(mix))
+            let outer=smooth_unit((cs.abs()-0.62)/0.31)
+            v.x+=(s.point(q.x,q.y,q.z).x-v.x)*outer
+            head.points.push(v)
+            if colored {head.colors.push(old.colors[u].scale(1.0-f).add(old.colors[u+w].scale(f)))}
+        }
+    }
+    let n=head.points.len()
+    // Minimize second differences in physical height along each cheek.
+    // Maintain the bridge and the lip meridian at full resolution.
+    for pass in 0..18 {
+        let original=head.points.clone()
+        for j in (first-1)..(n/w-1) {
+            for k in 0..w {
+                let i=j*w+k
+                let a=original[i-w]
+                let b=original[i]
+                let d=original[i+w]
+                let f=(a.y-b.y)/std.num.max(0.00000001,a.y-d.y)
+                let distance=(b.x/s.scale+s.width*0.5-c.cx).abs()
+                let keep=smooth_unit((distance/c.step-1.7)/3.0)
+                head.points[i]=b.add(a.scale(1.0-f).add(d.scale(f)).sub(b).scale(0.72*keep))
+            }
+        }
+    }
+    if colored {
+        for i in (first*w)..n {
+            let p=head.points[i]
+            let dy=(s.height-p.y/s.scale-c.top)/c.step-3.70
+            let dx=(p.x/s.scale+s.width*0.5-c.cx)/c.step+0.28
+            if p.z>c.profile[0]*s.scale {
+                let alpha=0.66*smooth_unit(1.42-dx*dx*2.1-dy*dy*0.90)
+                head.colors[i]=head.colors[i].scale(1.0-alpha).add(math.Vec3.new(247.0,174.0,151.0).scale(alpha))
+            }
+        }
+    }
+    for j in 0..(n/w-1) {
+        for k in 0..w {
+            let a=j*w+k
+            let b=j*w+(k+1)%w
+            head.quad(a,b,b+w,a+w)
+        }
+    }
+    let end=math.Vec3.ZERO
+    for k in 0..w {end=end.add(head.points[n-w+k])}
+    head.close(old.points[count*w],end.scale(1.0/w.to_f32()),w)
+    if colored {
+        head.colors.push(old.colors[count*w])
+        head.colors.push(old.colors[count*w+1])
+    }
+    if !head.valid() {return false}
+    s.parts[index]=move head
+    true
+}
+
+pub fn face_cage(mut s:Scene) {
+    if s.width!=748.0 || s.height!=2000.0 || s.parts.is_empty() || s.parts[0].name!="Face" ||
+       s.parts[0].points.len()!=6146 {return}
+    let c=pilot_jaw()
+    if !fit_jaw(mut s,0,96,c) {return}
+    let scale=s.scale
+    let height=s.height
+    let width=s.width
+    for p in mut s.parts {
+        let lip=p.name=="Lip" || p.name=="Lip 2"
+        let nose=p.name=="Nose shadow"
+        if !lip && !nose {continue}
+        let lo=math.Vec3.splat(1.0e20)
+        let hi=lo.neg()
+        for v in p.points {lo=lo.min(v);hi=hi.max(v)}
+        let mid=0.5*(lo.z+hi.z)
+        for v in mut p.points {
+            if lip {v.y+=scale*1.55}
+            let t=std.num.max(0.0,std.num.min(16.0,(height-v.y/scale-c.top)/c.step))
+            let x=v.x/scale+0.5*width-c.cx
+            let cs=std.num.min(1.0,x.abs()/jaw_sample(c,t,0))
+            let q=jaw_point(c,t,(1.0-cs*cs).sqrt(),cs)
+            let relief=if lip {0.43f32} else {0.03f32}
+            v.z=scale*(q.z+relief)+0.67*(v.z-mid)
+        }
+    }
+}

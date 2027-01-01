@@ -2,6 +2,7 @@ namespace bloodmodel
 
 // Author in reference pixels, depth towards the viewer. Store metres, Y up, front +Z.
 pub struct Scene {
+    facial: bool = false
     width: f32
     height: f32
     scale: f32

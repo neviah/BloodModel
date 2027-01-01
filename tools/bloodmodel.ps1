@@ -4,6 +4,10 @@ param(
     [string] $Recipe,
     [string] $Rig,
     [switch] $AutoRig,
+    [switch] $Assembly,
+    [switch] $Sculpt,
+    [switch] $Facial,
+    [switch] $Plan,
     [ValidateSet('figure','object','creature')][string] $Infer,
     [switch] $Complete,
     [switch] $Review,
@@ -40,6 +44,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($Facial) { $Sculpt=$true; $Review=$true }
+if ($Plan) {
+    if ($Recipe -or $Design -ne 'auto' -or $Sculpt -or $Assembly -or $Review) {throw 'Plan uses just an image and optional mask.'}
+    $Study=$true
+}
+if ($Assembly) {
+    if($AutoRig -or $Rig){throw 'Choose just one skeleton source.'}
+    $Rig='assembly'
+}
 if ($Infer) {
     if ($Recipe -or $Design -ne 'auto' -or $Study -or $Pose) {throw 'Use -Infer with the image, without a separate design, recipe or study.'}
     $Design=$Infer
@@ -92,7 +105,7 @@ if ($Image) {
     $options = @()
     $inputs = @($file.FullName)
     if ($advanced -and !$Measure -and !$Fit) { $Measure = $true }
-    if ($Study) { $options += 'study' }
+    if ($Plan) {$options += 'plan'} elseif ($Study) { $options += 'study' }
     if ($Measure) { $options += 'measure' }
     if ($Fit) { $options += 'fit' }
     if ($Mask) {
@@ -126,6 +139,8 @@ if ($Image) {
         $model = $Design
     }
     if ($Lod) { $options += '--lod',"$Lod" }
+    if ($Sculpt) {$options += '--sculpt'}
+    if ($Facial) {$options += '--facial'}
     if ($Review) {$options += '--review'}
     if ($Complete) {$options += '--complete'}
     if ($Profile) {$options += '--profile'}
@@ -146,8 +161,8 @@ if ($Image) {
     }
     if ($Rig) {
         if ($Study -or $Pose -or $model -eq 'auto') { throw 'Use -Rig with a separate-part recipe or compiled design.' }
-        if ($Rig -eq 'auto') {
-            $options += '--rig','auto'
+        if ($Rig -in 'auto','assembly') {
+            $options += '--rig',$Rig
         } else {
         $binding = Get-Item -LiteralPath $Rig
         if ($binding.PSIsContainer -or $binding.Extension -ne '.json') { throw 'Expected a .json rig.' }
@@ -161,6 +176,8 @@ if ($Image) {
     if (!$named -and ($Side -or $Back)) { $Name += '-views' }
     if (!$named -and $Texture) { $Name += '-baked' }
     if (!$named -and $Complete) { $Name += '-complete' }
+    if (!$named -and $Sculpt) { $Name += '-sculpt' }
+    if (!$named -and $Facial) { $Name += '-facial' }
     if (!$named -and $Batch) { $Name += '-batch' }
     if (!$named -and $Terrain) { $Name += '-trail' }
     if (!$named -and $Lod) { $Name += "-$Lod" }
@@ -237,7 +254,7 @@ if ($Image) {
     if (!(Test-Path -LiteralPath $program)) { throw 'Run .\bloodmodel.cmd -Setup once to compile the generator.' }
     $stem = "generated\$Name"
     foreach ($suffix in '','.side','.back') {
-        foreach ($ext in 'png','glb','game.glb','distance.glb','design.json','anatomy.json','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','studio.png','clay.png','cel.png','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
+        foreach ($ext in 'png','glb','game.glb','distance.glb','design.json','plan.json','draft.json','anatomy.json','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','studio.png','clay.png','cel.png','face.png','face-clay.png','face.json','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
             if ("$root\$stem$suffix.$ext" -in $inputs) { throw 'Choose a different -Name to protect the input.' }
         }
     }
@@ -278,6 +295,7 @@ if ($Image) {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         Write-Host "$root\$stem.studio.png"
     }
-    if ($Study) { Write-Host "$root\$stem.mask.png" }
+    if ($Plan) { Write-Host "$root\$stem.plan.json" }
+    elseif ($Study) { Write-Host "$root\$stem.mask.png" }
     else { Write-Host "$root\$stem.png" }
 }

@@ -1,0 +1,20 @@
+namespace bloodmodel
+
+test "planning distinguishes separate support rods from tools and rejects tiny inputs" {
+    let support=BodyPlan {family:"axial",support_y:0.0,spans:[],axes:[],mirrored_pairs:0,support_votes:[],dorsal_peak:[]}
+    let info=Scan {width:120,height:160,step:1.0,method:"test",bounds:[10,10,110,150],strips:[]}
+    for k in 0..70 {
+        let y=10+2*k
+        if k<23 {info.strips.push([y,15,105,0])}
+        else if k<26 {info.strips.push([y,53,67,0])}
+        else if k<46 {info.strips.push([y,22,26,0,40,80,0,94,98,0])}
+        else {info.strips.push([y,12,27,0,38,45,0,75,82,0,93,108,0])}
+    }
+    let plan=propose(info,support)
+    assert plan.approach=="linked assembly"
+    let lower:u64=0
+    for p in plan.parts {if p.name.starts_with("Support ") {lower+=1}}
+    assert lower==4
+    info.bounds=[10,10,20,20]
+    assert propose(info,support).approach=="section study"
+}

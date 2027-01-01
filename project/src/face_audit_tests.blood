@@ -1,0 +1,33 @@
+namespace bloodmodel
+
+test "facial normals preserve the actual shape and report an occluded pupil" {
+    let s=canvas(sample_image(true),1.0)
+    s.oval("Head",0xffccb0,12.0,11.0,0.0,9.0,10.0,8.0)
+    s.oval("Eye white",0xffffff,8.0,10.0,7.4,2.1,1.3,0.5)
+    s.oval("Lip",0x703132,12.0,16.0,7.0,1.6,0.2,0.4)
+    face_normals(mut s)
+    assert s.parts[0].baked_normals.is_empty()
+    assert !inspect_face(s).measured
+    s.oval("Eye white 2",0xffffff,16.0,10.0,7.4,2.1,1.3,0.5)
+    s.oval("Pupil",0x26202a,8.0,10.0,8.3,0.6,0.6,0.1)
+    s.oval("Pupil 2",0x26202a,16.0,10.0,0.0,0.6,0.6,0.1)
+    let original=s.parts[0].clone()
+    let raw=original.normals()
+    face_normals(mut s)
+    assert s.parts[0].valid() && s.parts[1].baked_normals.is_empty()
+    let changed=false
+    for k in 0..raw.len() {
+        assert original.points[k].sub(s.parts[0].points[k]).length_sq()==0.0
+        let n=s.parts[0].baked_normals[k]
+        assert (n.length_sq()-1.0).abs()<0.00001
+        if n.sub(raw[k]).length_sq()>0.00000001 {changed=true}
+    }
+    assert changed
+    let result=inspect_face(s)
+    assert result.measured && result.custom_normals
+    assert result.pupil_samples==2 && result.pupil_centres_in_front_of_skin==1
+    assert (result.eye_spacing_px-8.0).abs()<0.0001
+    assert result.cheek_to_jaw_peak_turn_degrees.len()==3
+    assert result.cheek_to_jaw_peak_turn_degrees[0]>=0.0
+    assert !result.warnings.is_empty()
+}

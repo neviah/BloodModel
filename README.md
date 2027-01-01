@@ -1,5 +1,7 @@
 # BloodModel
 
+The development build includes a [facial sculpt and close-up review guide](FACIAL.md) for the studio pilot.
+
 **Turn reference pictures into editable 3D models with a coding agent.** BloodModel builds meshes, fits them to drawings and exports self-contained GLB files. The geometry, rigging, animation and physics code is written in [Blood](https://github.com/anomalyco/blood). It runs locally on the CPU.
 
 [Download for Windows x64](https://github.com/neviah/BloodModel/releases/latest/download/BloodModel-Windows.zip) · [Modeling guide](GUIDE.md) · [Rigging and animation](MOTION.md) · [Live viewer](LIVE.md) · [Agent instructions](AGENTS.md) · [MIT license](LICENSE)
@@ -7,6 +9,10 @@
 ![Lumi shown from the front, three-quarter, side and rear](examples/lumi-studio.png)
 
 [Original drawing](references/lumi.png) · [Download Lumi](examples/lumi-studio.glb) · [Textured GLB](examples/lumi-baked.glb) · [Editable design](designs/lumi-studio.mjs)
+
+## Development after v0.9.0
+
+The local build adds [image-based planning, facial relief, layered garments and hair](PLANNING.md) and [assembly animation](ASSEMBLY.md). The public v0.9.0 ZIP predates those flags.
 
 ## New in v0.9.0
 

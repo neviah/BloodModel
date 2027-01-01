@@ -1,0 +1,205 @@
+namespace bloodmodel
+
+// Landmark frame uses world space until the final conversion to source pixels.
+priv struct CheckFrame {
+    index:u64
+    eyes:Vec<math.Vec3>
+    mouth:math.Vec3
+    chin:math.Vec3
+}
+
+priv fn check_frame(s:Scene) -> Option<CheckFrame> {
+    let eyes:Vec<math.Vec3> = []
+    let low=math.Vec3.splat(1.0e18)
+    let high=low.neg()
+    let chin=low
+    let head=s.parts.len()
+    for i in 0..s.parts.len() {
+        let p=s.parts[i]
+        if p.name=="Face" || p.name=="Skull and jaw" || p.name=="Head" {
+            if head!=s.parts.len() {return .None}
+            head=i
+            for v in p.points {if v.y<chin.y {chin=v}}
+        } else if painted_sclera(p.name) && !p.points.is_empty() {
+            let a=math.Vec3.splat(1.0e18)
+            let b=a.neg()
+            for v in p.points {
+                a=a.min(v)
+                b=b.max(v)
+            }
+            eyes.push(a.add(b).scale(0.5))
+        } else if lip_layer(p.name) {
+            for v in p.points {
+                low=low.min(v)
+                high=high.max(v)
+            }
+        }
+    }
+    if head==s.parts.len() || eyes.len()!=2 || low.x>=high.x || s.scale<=0.0 {return .None}
+    if eyes[0].x>eyes[1].x {
+        let first=eyes[0]
+        eyes[0]=eyes[1]
+        eyes[1]=first
+    }
+    let gap=eyes[1].x-eyes[0].x
+    let mouth=low.add(high).scale(0.5)
+    if gap<0.000001 || mouth.y<=chin.y || mouth.y>=std.num.min(eyes[0].y,eyes[1].y) {return .None}
+    .Some(CheckFrame {index:head,eyes:move eyes,mouth,chin})
+}
+
+// Diffuse only the shading directions on adjacent triangles. The mask
+// excludes the eyes, nose, lips and rear skull. Sharp anatomical creases
+// resist diffusion. Positions, animation weights and UVs stay fixed.
+pub fn face_normals(mut s:Scene) {
+    let .Some(frame)=check_frame(s) else {return}
+    let mid=frame.eyes[0].add(frame.eyes[1]).scale(0.5)
+    let gap=frame.eyes[1].x-frame.eyes[0].x
+    let i=frame.index
+    if !s.parts[i].baked_normals.is_empty() || !s.parts[i].uv.is_empty() {return}
+    let n=s.parts[i].normals()
+    let count=n.len()
+    let weights:Vec<f32> = []
+    for v in s.parts[i].points {
+        let x=(v.x-mid.x).abs()/gap
+        let y=(mid.y-v.y)/gap
+        let z=(v.z-mid.z)/gap
+        let lateral=smooth_unit((x-0.12)*4.4)
+        let below=smooth_unit((frame.mouth.y-v.y)/gap*5.0)
+        weights.push(0.81*smooth_unit((y-0.055)*4.0)*smooth_unit((z+0.93)*2.2)*std.num.max(lateral,below))
+    }
+    for pass in 0..5 {
+        let sum=Vec.filled(count,math.Vec3.ZERO)
+        for j in 0..(s.parts[i].indices.len()/3) {
+            for k in 0..3 {
+                let a=s.parts[i].indices[3*j+k]
+                let b=s.parts[i].indices[3*j+(k+1)%3]
+                let w=smooth_unit((n[a].dot(n[b])-0.62)*3.0)
+                sum[a]=sum[a].add(n[b].scale(w))
+                sum[b]=sum[b].add(n[a].scale(w))
+            }
+        }
+        for k in 0..count {
+            if weights[k]<=0.0 || sum[k].length_sq()<0.000001 {continue}
+            n[k]=n[k].scale(1.0-weights[k]).add(sum[k].normalize_or_zero().scale(weights[k])).normalize_or_zero()
+        }
+    }
+    s.parts[i].baked_normals=move n
+}
+
+@derive(std.Json)
+pub struct FaceAudit {
+    measured:bool
+    custom_normals:bool
+    eyes_px:Vec<Vec<f32>>
+    mouth_px:Vec<f32>
+    chin_px:Vec<f32>
+    eye_spacing_px:f32
+    yaw_degrees:Vec<f32>
+    cheek_to_jaw_peak_turn_degrees:Vec<f32>
+    pupil_samples:u64
+    pupil_centres_in_front_of_skin:u64
+    warnings:Vec<str>
+}
+
+priv fn landmark_px(s:Scene,p:math.Vec3) -> Vec<f32> {
+    [s.width*0.5+p.x/s.scale,s.height-p.y/s.scale,p.z/s.scale]
+}
+
+// Intersect triangle edges at fixed heights, independent of ring count.
+// Measure the largest tangent change on either cheek down to 90% of
+// eye-to-chin height. The intentional chin point is outside the window.
+priv fn contour_turn(p:Part,top:f32,bottom:f32,yaw:f32) -> f32 {
+    let (sn,cs)=std.f32.sin_cos(yaw*std.f32.PI/180.0)
+    let left=Vec.filled(19,1.0e18f32)
+    let right=Vec.filled(19,-1.0e18f32)
+    let dy=(top-bottom)/20.0
+    for j in 0..(p.indices.len()/3) {
+        for k in 0..3 {
+            let a=p.points[p.indices[j*3+k]]
+            let b=p.points[p.indices[j*3+(k+1)%3]]
+            if a.y<=b.y {continue}
+            for l in 0..19 {
+                let y=top-l.to_f32()*dy
+                if y>a.y || y<b.y {continue}
+                let v=a.add(b.sub(a).scale((a.y-y)/(a.y-b.y)))
+                let x=v.x*cs-v.z*sn
+                left[l]=std.num.min(left[l],x)
+                right[l]=std.num.max(right[l],x)
+            }
+        }
+    }
+    let peak=0.0f32
+    for i in 0..19 {if left[i]>=right[i] {return -1.0}}
+    for i in 1..18 {
+        let a=std.f32.atan((left[i]-left[i-1])/dy)
+        let b=std.f32.atan((left[i+1]-left[i])/dy)
+        let c=std.f32.atan((right[i]-right[i-1])/dy)
+        let d=std.f32.atan((right[i+1]-right[i])/dy)
+        peak=std.num.max(peak,std.num.max((a-b).abs(),(c-d).abs()))
+    }
+    peak*180.0/std.f32.PI
+}
+
+// Front ray through each pupil's bounding centre. This checks skin
+// penetration only. Hair and upper lids can intentionally occlude the eye.
+priv fn pupil_above_skin(p:Part,skin:Part) -> bool {
+    let a=math.Vec3.splat(1.0e18)
+    let b=a.neg()
+    for v in p.points {
+        a=a.min(v)
+        b=b.max(v)
+    }
+    let mid=a.add(b).scale(0.5)
+    let depth= -1.0e18f32
+    for i in 0..(skin.indices.len()/3) {
+        let base=skin.points[skin.indices[i*3]]
+        let u=skin.points[skin.indices[i*3+1]].sub(base)
+        let v=skin.points[skin.indices[i*3+2]].sub(base)
+        let t=mid.sub(base)
+        let det=u.x*v.y-u.y*v.x
+        if det.abs()<1.0e-16 {continue}
+        let x=(t.x*v.y-t.y*v.x)/det
+        let y=(u.x*t.y-u.y*t.x)/det
+        if x>=0.0 && y>=0.0 && x+y<=1.0 {depth=std.num.max(depth,base.z+x*u.z+y*v.z)}
+    }
+    depth> -1.0e17 && mid.z>depth
+}
+
+priv fn inspect_face(s:Scene) -> FaceAudit {
+    let report=FaceAudit {measured:false,custom_normals:false,eyes_px:[],mouth_px:[],chin_px:[],
+        eye_spacing_px:0.0,yaw_degrees:[],cheek_to_jaw_peak_turn_degrees:[],pupil_samples:0,
+        pupil_centres_in_front_of_skin:0,warnings:[]}
+    let .Some(frame)=check_frame(s) else {
+        report.warnings.push("Expected one named face, two sclerae and a mouth above the chin.")
+        return move report
+    }
+    report.measured=true
+    let p=s.parts[frame.index]
+    report.custom_normals= !p.baked_normals.is_empty()
+    for eye in frame.eyes {report.eyes_px.push(landmark_px(s,eye))}
+    report.mouth_px=landmark_px(s,frame.mouth)
+    report.chin_px=landmark_px(s,frame.chin)
+    report.eye_spacing_px=(frame.eyes[1].x-frame.eyes[0].x)/s.scale
+    let top=(frame.eyes[0].y+frame.eyes[1].y)*0.5
+    for yaw in [0.0f32,32.0,-32.0] {
+        let peak=contour_turn(p,top,frame.chin.y,yaw)
+        report.yaw_degrees.push(yaw)
+        report.cheek_to_jaw_peak_turn_degrees.push(peak)
+        if peak<0.0 {report.warnings.push("No continuous facial contour at $yaw degrees.")}
+        if peak>18.0 {report.warnings.push("Inspect abrupt cheek or jaw turn at $yaw degrees.")}
+    }
+    for layer in s.parts {
+        if layer.name.starts_with("Pupil") {
+            report.pupil_samples+=1
+            if pupil_above_skin(layer,p) {report.pupil_centres_in_front_of_skin+=1}
+        }
+    }
+    if report.pupil_samples!=2 || report.pupil_centres_in_front_of_skin!=2 {
+        report.warnings.push("Check the two named pupils against the face in front view.")
+    }
+    move report
+}
+
+pub fn face_audit(s:Scene,stem:str) needs {std.sys.Fs} fails {std.sys.IoError} {
+    text_file("$stem.face.json",std.json.encode(inspect_face(s)))?
+}

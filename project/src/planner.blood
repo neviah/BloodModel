@@ -1,0 +1,265 @@
+namespace bloodmodel
+
+// Propose a build from the measured outline, independent of path and names.
+// A plan describes a hypothesis. Its source spans let the agent reject it.
+@derive(std.Json)
+pub struct BuildPlan {
+    approach:str
+    bounds:Vec<u64>
+    supports:Vec<Vec<f32>>
+    head_fraction:f32
+    lower_gap_rows:u64
+    slender_links:u64
+    widest_row:u64
+    parts:Vec<BuildStep>
+    checks:Vec<str>
+    draft:bool
+}
+
+@derive(std.Json)
+pub struct BuildStep {
+    name:str
+    construction:str
+    // Source Y, left edge, right edge, packed RGB at the run centre.
+    samples:Vec<Vec<u64>>
+}
+
+priv fn propose(info:Scan,support:BodyPlan) -> BuildPlan {
+    let b=info.bounds
+    let w=std.num.max(1,b[2]-b[0]).to_f32()
+    let h=std.num.max(1,b[3]-b[1]).to_f32()
+    let n=info.strips.len()
+    let plan=BuildPlan {approach:"section study",bounds:b.clone(),supports:support.spans.clone(),
+        head_fraction:0.0,lower_gap_rows:0,slender_links:0,widest_row:0,parts:[],checks:[],draft:false}
+    let broad=0.0f32
+    let solid:u64=0
+    let square:u64=0
+    let top:u64=0
+    let junction:u64=0
+    let narrow=2.0f32
+    for i in 0..n {
+        let line=info.strips[i]
+        if line.len()<4 {continue}
+        let span=(line[line.len()-2]-line[1]).to_f32()/w
+        if span>broad {broad=span;plan.widest_row=line[0]}
+        if line.len()==4 {solid+=1}
+        if span>0.94 && line.len()==4 {square+=1}
+        if i>=n/16 && i<n/6 {plan.head_fraction+=span;top+=1}
+        if i>=n/4 && i<n/2 && span<narrow {narrow=span;junction=i}
+        if i>n*3/4 && line.len()>=7 {
+            let sec=section_of(line,(b[0]+b[2]).to_f32()*0.5)
+            if sec.split {plan.lower_gap_rows+=1}
+        }
+        if i>=n/3 && i<3*n/4 && line.len()>=10 {
+            let thin=std.num.min(line[2]-line[1],line[line.len()-2]-line[line.len()-3])
+            if thin.to_f32()<w*0.075 {plan.slender_links+=1}
+        }
+    }
+    plan.head_fraction/=std.num.max(1,top).to_f32()
+    if n<16 || w<12.0 || h<20.0 {
+        plan.checks.push("Insufficient evidence. Inspect the cutout and supply a larger image.")
+        return move plan
+    }
+    let split=plan.lower_gap_rows>=n/14 || !support.spans.is_empty()
+    if plan.head_fraction>0.58 && plan.slender_links>=3 && narrow<0.6 && split {
+        plan.approach="linked assembly"
+        plan.checks.push("Verify hard edges and pivot centres before joining rods. Wide heads and thin limbs can also belong to mascots.")
+    } else if w>1.14*h && !support.spans.is_empty() {
+        plan.approach="profile creature"
+        plan.checks.push("Confirm a left-facing profile. Check mirrored supports against the near legs.")
+    } else if square*5>n*3 {
+        plan.approach="rigid shell"
+        plan.checks.push("Check perspective and straight edges. Cut out recesses and add returns separately.")
+    } else if split && w<1.12*h && solid*10<n*9 {
+        plan.approach="layered figure"
+        plan.checks.push("Locate eye centres and separate hair, shoulders, hands and garments before sculpting.")
+        junction=n/5
+    } else if solid*10>=n*9 {
+        plan.approach="continuous profile"
+        plan.checks.push("Check rotational symmetry before accepting circular sections. Inspect handles and openings.")
+    } else {
+        plan.checks.push("Ambiguous topology. Separate overlapping components by hand.")
+    }
+    plan.checks.push("Depth and hidden surfaces are estimates. Review the side, rear and both diagonals in clay.")
+    // Preserve independent lateral runs as work items instead of merging
+    // the whole image row into one torso. Thin edge noise is excluded.
+    let linked=plan.approach=="linked assembly"
+    let layered=plan.approach=="layered figure"
+    let base=n*2/3
+    if linked {
+        // Split the lower limbs where the trunk ends. The innermost two
+        // runs are supports. Track outboard tools separately down the body.
+        for i in (n/2)..(n*9/10) {
+            let strip=info.strips[i]
+            if strip.len()>=7 && section_of(strip,(b[0]+b[2]).to_f32()*0.5).split {base=i;break}
+        }
+    }
+    if !linked && !layered {junction=n/3}
+    for band in 0..3 {
+        let start=if band==0 {0} else if band==1 {junction} else {base}
+        let end=if band==0 {junction} else if band==1 {base} else {n}
+        let lanes:u64=if linked && band==2 {5} else {3}
+        for lane in 0..lanes {
+            if linked && band==0 && lane!=0 {continue}
+            let label=if linked {if band==0 {"Housing"} else if band==1 {"Linkage"} else {"Support"}}
+                else if layered {if band==0 {"Head"} else if band==1 {"Garment"} else {"Lower body"}}
+                else {if band==0 {"Upper"} else if band==1 {"Core"} else {"Base"}}
+            let side=if lane==0 {"centre"} else if lane==1 {"image left"} else if lane==2 {"image right"}
+                else if lane==3 {"outer left"} else {"outer right"}
+            let kind=if linked && lane!=0 {"loft"} else if linked || plan.approach=="rigid shell" {"machined"}
+                else if layered {"tailored"} else {"loft"}
+            let step=BuildStep {name:"$label $side",construction:kind.clone(),samples:[]}
+            let begin=if linked && band==1 && lane==0 {start-1} else {start}
+            for i in begin..end {
+                let line=info.strips[i]
+                if linked && band==2 && line.len()>=7 {
+                    let mid=(b[0]+b[2])/2
+                    let nearest:u64=0
+                    for k in 0..((line.len()-1)/3) {
+                        if line[3*k+2]<=mid {nearest+=1}
+                    }
+                    let runs=(line.len()-1)/3
+                    if nearest>0 && nearest<runs {
+                        if lane==0 || (lane==3 && nearest<2) || (lane==4 && runs-nearest<2) {continue}
+                        let slot=if lane==1 {nearest-1} else if lane==2 {nearest} else if lane==3 {0} else {runs-1}
+                        let index=1+3*slot
+                        let left=line[index]
+                        let right=line[index+1]
+                        // A hand crossing a foot can briefly merge into one run.
+                        if right-left> (0.27*w).to_u64() {continue}
+                        if right>left+1 {step.samples.push([line[0],left,right,line[index+2]])}
+                        continue
+                    }
+                }
+                let pick:u64=0
+                let width:u64=0
+                for j in 0..((line.len()-1)/3) {
+                    let k=1+3*j
+                    let mid=(b[0]+b[2])/2
+                    let lane_id=if line[k+1]<mid {1u64} else if line[k]>mid {2u64} else {0u64}
+                    let dx=line[k+1]-line[k]
+                    if lane_id==lane && dx>width {pick=k;width=dx}
+                }
+                if linked && band==1 && lane>0 && step.samples.is_empty() && i+1<end {
+                    let next=info.strips[i+1]
+                    if next.len()<7 {continue}
+                }
+                if width>=2 {step.samples.push([line[0],line[pick],line[pick+1],line[pick+2]])}
+            }
+            if step.samples.len()>=2 {
+                plan.parts.push(move step)
+            }
+        }
+    }
+    move plan
+}
+
+// Only suggest optical inserts when a pair of compact, dark regions
+// of comparable size persists inside the upper shell. Ignore its outline.
+priv fn optics(pic:image.Image,step:BuildStep,mut design:Recipe) {
+    let axes:Vec<Vec<f32>> = []
+    let n=step.samples.len()
+    if n<10 {return}
+    for side in 0..2 {
+        let best=0.0f32
+        let pos=math.Vec3.ZERO
+        let height=0.0f32
+        // Ignore the top quarter, where a thin brow can exceed the
+        // maximum diameter of an optic and shift the estimated centre.
+        for i in (n/4)..(n*4/5) {
+            let r=step.samples[i]
+            let w=r[2]-r[1]
+            let mid=(r[1]+r[2])/2
+            let start=if side==0 {r[1]+w/30} else {mid}
+            let end=if side==0 {mid} else {r[2]-w/30}
+            let k=start
+            let run:u64=0
+            for x in start..end {
+                let rgb=channels(swatch(pic,x,r[0]))
+                if rgb.x+rgb.y+rgb.z<270.0 {
+                    if x-k+1>run {run=x-k+1}
+                    if run==x-k+1 && run.to_f32()>best {
+                        best=run.to_f32()
+                        pos=math.Vec3.new((k+x).to_f32()*0.5,r[0].to_f32(),w.to_f32())
+                    }
+                } else {k=x+1}
+            }
+            if run>w/9 && i>0 {height+=(r[0]-step.samples[i-1][0]).to_f32()}
+        }
+        if best<pos.z*0.12 || best<4.0 || height<best*0.45 || height>best*2.0 {return}
+        axes.push([pos.x,pos.y,pos.z,best])
+    }
+    let a=axes[0]
+    let b=axes[1]
+    if (a[1]-b[1]).abs()>a[3]*0.45 || (a[3]-b[3]).abs()>a[3]*0.45 || b[0]-a[0]<a[3] {return}
+    for i in 0..2 {
+        let v=axes[i]
+        let x=v[0]
+        let y=v[1]
+        let z=v[2]*0.335
+        let radius=v[3]*0.49
+        let rgb=channels(swatch(pic,x.to_u64(),y.to_u64()))
+        design.parts.push(Piece {name:"Optic $i",kind:"spindle",paint:[rgb.x.to_u32(),rgb.y.to_u32(),rgb.z.to_u32(),32,15],
+            rows:[[x,y,z-radius*0.82,radius],[x,y,z+radius*0.57,radius]]})
+    }
+}
+
+priv fn blockout(pic:image.Image,plan:BuildPlan) -> Option<Recipe> {
+    let design=Recipe {width:pic.w,height:pic.h,metres:1.0,parts:[]}
+    for step in plan.parts {
+        let rows:Vec<Vec<f32>> = []
+        if step.name.starts_with("Linkage image") {
+            let a=step.samples[0]
+            let mid=(a[1]+a[2]).to_f32()*0.5
+            let h=(plan.bounds[3]-plan.bounds[1]).to_f32()
+            let x=mid+((plan.bounds[0]+plan.bounds[2]).to_f32()*0.5-mid)*0.19
+            let r=(a[2]-a[1]).to_f32()*0.75
+            rows.push([x,a[0].to_f32()-h*0.035,0.0,r,r])
+        }
+        if step.name.starts_with("Support ") {
+            let first=step.samples[0]
+            let r=(first[2]-first[1]).to_f32()*0.5
+            let height=(plan.bounds[3]-plan.bounds[1]).to_f32()
+            rows.push([(first[1]+first[2]).to_f32()*0.5,first[0].to_f32()-height*0.023,0.0,r,r*0.72])
+        }
+        for a in step.samples {
+            let x=(a[1]+a[2]).to_f32()*0.5
+            let r=(a[2]-a[1]).to_f32()*0.5
+            rows.push([x,a[0].to_f32(),0.0,r,r*0.72])
+        }
+        if rows.len()>3 {
+            let old=rows.clone()
+            for i in 1..(rows.len()-1) {
+                for k in [0u64,3,4] {
+                    rows[i][k]=old[i][k]*0.5+0.25*(old[i-1][k]+old[i+1][k])
+                }
+            }
+        }
+        let color=section_paint(pic,rows)
+        design.parts.push(Piece {name:step.name.clone(),kind:step.construction.clone(),paint:move color,rows:move rows})
+        if step.name=="Housing centre" {optics(pic,step,mut design)}
+    }
+    if design.parts.is_empty() {return .None}
+    .Some(move design)
+}
+
+priv fn write_plan(pic:image.Image,g:Grid,stem:str) needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
+    let supports=body_plan(g)
+    let plan=propose(scan(pic,g,"plan"),supports)
+    let draft:Option<Recipe> = if plan.approach=="profile creature" {profile_recipe(pic,g,supports)}
+        else if plan.approach=="layered figure" {interpret(pic,g,true)}
+        else if plan.approach=="continuous profile" {interpret(pic,g,false)}
+        else if plan.approach=="section study" {.None}
+        else {blockout(pic,plan)}
+    if draft is .Some(recipe) {
+        let text=std.json.encode(recipe)
+        if from_recipe(pic,text) is .Some(scene) {
+            let ok=true
+            for p in scene.parts {if !p.valid() {ok=false}}
+            if ok {text_file("$stem.draft.json",text)?;plan.draft=true}
+        }
+    }
+    text_file("$stem.plan.json",std.json.encode(plan))?
+    std.sys.Stdio.write_out("$stem.plan.json   ${plan.approach}   draft ${plan.draft}\n")?
+}
+

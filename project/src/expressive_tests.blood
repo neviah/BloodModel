@@ -1,0 +1,24 @@
+namespace bloodmodel
+
+test "layered eye relief uses measured spacing and ignores a one-eyed housing" {
+    let s=canvas(sample_image(true),1.0)
+    s.oval("Head",0xfacbac,12.0,11.0,0.0,9.0,10.0,8.0)
+    s.oval("Eye white",0xffffff,8.0,10.0,7.0,2.0,1.2,0.3)
+    s.oval("Smile",0x592936,12.0,16.0,7.0,1.6,0.2,0.35)
+    assert !sculpt_expression(mut s,FaceStyle {})
+    assert s.parts[0].colors.is_empty()
+    s.oval("Eye white 2",0xffffff,16.0,10.0,7.0,2.0,1.2,0.3)
+    s.oval("Eye iris",0x5265b3,8.0,10.0,7.3,1.0,1.0,0.4)
+    let before=s.parts[4].points[232]
+    assert !sculpt_expression(mut s,FaceStyle {flush:1.0})
+    assert sculpt_expression(mut s,FaceStyle {smile:0.06})
+    assert s.parts[4].points[232].z>before.z
+    for p in s.parts {
+        assert p.valid()
+        if p.name=="Smile" {continue}
+        assert p.colors.len()==p.points.len()
+        for c in p.colors {assert c.is_finite() && c.x>=0.0 && c.x<=255.0}
+    }
+    let blue=math.Vec3.new(57.0,104.0,161.0)
+    assert radial_paint(blue,0.1,-0.5).z>radial_paint(blue,0.1,0.5).z
+}

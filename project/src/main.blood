@@ -33,6 +33,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     if complete {argc-=1}
     let review=argc>=4 && args[argc-1]=="--review"
     if review {argc-=1}
+    let facial=argc>=4 && args[argc-1]=="--facial"
+    if facial {argc-=1}
+    let sculpt=argc>=4 && args[argc-1]=="--sculpt"
+    if sculpt {argc-=1}
     let budget:u64=0
     if argc>=5 && args[argc-2]=="--lod" {
         let .Ok(limit)=try std.json.decode<u64>(args[argc-1]) else { return 2 }
@@ -42,7 +46,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     }
     if (detail || !speech.is_empty()) && !has_rig { return 2 }
     if argc < 3 || (argc > 5 && argc != 10) {
-        std.sys.Stdio.eprintln("Usage: bloodmodel <reference> <design|auto> <output-stem> [study|measure|fit] [mask] [side back texture side-mask back-mask] [--lod triangles] [--complete] [--terrain FILE] [--batch] [--game] [--pbr] [--refine] [--detail] [--speech clip.json] [--rig auto|rig.json]")
+        std.sys.Stdio.eprintln("Usage: bloodmodel <reference> <design|auto> <output-stem> [study|plan|measure|fit] [mask] [side back texture side-mask back-mask] [--lod triangles] [--sculpt] [--review] [--complete] [--terrain FILE] [--batch] [--game] [--pbr] [--refine] [--detail] [--speech clip.json] [--rig auto|assembly|rig.json]")
         return 2
     }
     let bytes = std.sys.Fs.read(args[0])?
@@ -62,6 +66,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         data.push_u32_le(pic.h)
         data.push_bytes(pic.pixels)
         std.sys.Fs.write_atomic(stem, data.view_of())?
+        return 0
+    }
+    if mode=="plan" {
+        let .Some(grid)=study(pic,mask_path,stem)? else {return 2}
+        write_plan(pic,grid,stem)?
         return 0
     }
     if mode == "study" {
@@ -154,6 +163,19 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     }
     scene.mirror_profile=profile || args[1]=="creature"
     scene.project_colors=profile || args[1]=="figure" || args[1]=="object" || args[1]=="creature"
+    if sculpt {
+        expressive(mut scene)
+        wardrobe(mut scene)
+    }
+    scene.facial=facial
+    if facial {
+        face_cage(mut scene)
+        portrait_palette(mut scene)
+        orbit(mut scene)
+        ear_art(mut scene)
+        hair_art(mut scene)
+        strand_pigment(mut scene)
+    }
     if detail { add_details(mut scene) }
     if budget>0 {
         let kept=optimize_lod(mut scene,budget)
@@ -186,6 +208,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         let log = solve(mut scene, shots, mode == "fit")
         report_views(scene, shots, log, stem)?
         if refine { refine_colors(mut scene,shots,stem)? }
+        if facial {face_normals(mut scene)}
         if args[7] == "on" {
             if game {source=scene.clone()}
             atlas = bake(mut scene, mut shots)?
@@ -195,12 +218,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         let .Some(g) = study(pic, mask_path, stem)? else { return 2 }
         measure(mut scene, g, mode == "fit", stem)?
     }
+    if facial && argc!=10 {face_normals(mut scene)}
+    if review || facial {face_audit(scene,stem)?}
     let rotate=profile || args[1]=="creature"
     if rotate {face_forward(mut scene)}
     let separate:Vec<bool> = if batch {isolate_contacts(scene)} else {[]}
     let spec = RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
     if has_rig {
-        if rig_arg=="auto" {
+        if rig_arg=="assembly" {
+            spec=assembly_rig(scene)
+        } else if rig_arg=="auto" {
             spec = draft_skeleton(scene)
         } else {
             let file = std.sys.Fs.read_text(rig_arg)?
@@ -264,12 +291,14 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
             return 2
         }
         std.sys.Stdio.write_out("${rig.joints.len()} joints   ${rig.links.len()} constraints   ${rig.clips.len()} clips\n")?
-        if detail || rig_arg=="auto" || !speech.is_empty() { text_file("$stem.rig.json",std.json.encode(spec))? }
+        if detail || rig_arg=="auto" || rig_arg=="assembly" || !speech.is_empty() { text_file("$stem.rig.json",std.json.encode(spec))? }
         shade_face(mut scene)
         rig.ground=ground.clone()
         final_mesh(scene,rig,batch,separate)
     } else { final_mesh(scene,Armature {},batch,separate) }
     if review {
+        if atlas.w>0 {portrait_sheet(scene,atlas,stem,false)?}
+        else {portrait_sheet(scene,pic,stem,false)?}
         review_shape(scene,pic,stem)?
         let proof=if atlas.w>0 {cel_proof(scene,atlas)?} else {cel_proof(scene,pic)?}
         std.sys.Fs.write_atomic("$stem.cel.png",proof)?

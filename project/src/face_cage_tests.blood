@@ -1,0 +1,25 @@
+namespace bloodmodel
+
+test "measured mandibular cage matches all three lower-face views" {
+    let c=pilot_jaw()
+    // Image x observations at y = 546, 564, 582 on the close-up sheet.
+    let targets:Vec<Vec<f32>> = [[307.0,205.0,792.0,1394.0],
+        [316.0,222.0,807.0,1399.0],[325.0,244.0,825.0,1413.0]]
+    for row in targets {
+        let t=(row[0]-c.top)/c.step
+        let front=10000.0f32
+        let turned=10000.0f32
+        let profile_x=10000.0f32
+        for k in 0..96 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/96.0)
+            let v=jaw_point(c,t,sn,cs)
+            let x=v.x-c.cx
+            front=std.num.min(front,321.0+2.0*x)
+            turned=std.num.min(turned,950.0+2.0*(0.915*x-0.403*v.z))
+            profile_x=std.num.min(profile_x,1616.0-2.0*v.z)
+        }
+        assert (front-row[1]).abs()<5.0
+        assert (turned-row[2]).abs()<5.0
+        assert (profile_x-row[3]).abs()<5.0
+    }
+}

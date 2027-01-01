@@ -1,0 +1,156 @@
+namespace bloodmodel
+
+// All distances are relative to half the separation of the eye centres.
+// Apply to an unbaked authored scene, before computing skin weights.
+pub struct FaceStyle {
+    smile: f32 = 0.0
+    brow: f32 = 0.0
+    cornea: f32 = 0.065
+    flush: f32 = 0.09
+}
+
+priv fn painted_sclera(n:str) -> bool {
+    n.starts_with("Porcelain sclera") || n.starts_with("Almond sclera") || n.starts_with("Eye white")
+}
+
+priv fn lip_layer(n:str) -> bool {
+    n=="Lip" || n.starts_with("Lip ") || n=="Smile" || n=="Lower lip"
+}
+
+priv fn iris_layer(n:str) -> bool {
+    (n.starts_with("Iris ") && !n.starts_with("Iris outline")) || n.starts_with("Sapphire") ||
+    n.starts_with("Azure") || n.starts_with("Amber ") || n.starts_with("Lower light") ||
+    (n.starts_with("Eye iris") && !n.starts_with("Eye iris rim"))
+}
+
+priv fn optical_layer(n:str) -> bool {
+    painted_sclera(n) || iris_layer(n) || n.starts_with("Pupil") || n.starts_with("Limbal rim") ||
+    n.starts_with("Iris outline") || n.starts_with("Catchlight") || n.starts_with("Glint") ||
+    n.starts_with("Spark ") || n.starts_with("Eye ")
+}
+
+priv fn lid_layer(n:str) -> bool {
+    n.starts_with("Upper lashes") || n.starts_with("Lower lash") || n.starts_with("Lower lid") ||
+    n.starts_with("Lash") || n.starts_with("Lid ") || n.starts_with("Eyelid") ||
+    n.starts_with("Brow") || n.starts_with("Eyebrow")
+}
+
+// The dark upper arc and bright radial fibres move with the layered iris.
+// Colours are stored in sRGB here and converted to linear by the GLB writer.
+priv fn radial_paint(base:math.Vec3,x:f32,y:f32) -> math.Vec3 {
+    let r=(x*x+y*y).sqrt()
+    let angle=std.f32.atan(y/(if x.abs()<0.000001 {0.000001} else {x}))
+    let rays=std.f32.sin(22.0*angle+r*2.25)+0.6*std.f32.sin(14.0*angle-r)
+    let light=smooth_unit(0.55-y*0.74)
+    let edge=smooth_unit((r-0.69)*3.4)
+    let tint=0.62+0.58*light+0.096*rays*smooth_unit(r*3.0)-0.23*edge
+    base.scale(tint).add(math.Vec3.new(10.0,16.0,22.0).scale(light)).min(math.Vec3.splat(255.0))
+}
+
+pub fn sculpt_expression(mut s:Scene,style:FaceStyle) -> bool {
+    if !style.smile.is_finite() || !style.brow.is_finite() || !style.cornea.is_finite() || !style.flush.is_finite() ||
+        style.smile.abs()>0.1 || style.brow.abs()>0.15 || style.cornea<0.0 || style.cornea>0.14 ||
+        style.flush<0.0 || style.flush>0.3 {return false}
+    let eyes:Vec<math.Vec3> = []
+    let mouth_lo=math.Vec3.splat(1.0e20)
+    let mouth_hi=mouth_lo.neg()
+    let heads:u64=0
+    for p in s.parts {
+        if p.name=="Face" || p.name=="Skull and jaw" || p.name=="Head" {heads+=1}
+        if painted_sclera(p.name) {
+            let lo=math.Vec3.splat(1.0e20)
+            let hi=lo.neg()
+            for v in p.points {
+                lo=lo.min(v)
+                hi=hi.max(v)
+            }
+            eyes.push(lo.add(hi).scale(0.5))
+        }
+        if lip_layer(p.name) {
+            for v in p.points {
+                mouth_lo=mouth_lo.min(v)
+                mouth_hi=mouth_hi.max(v)
+            }
+        }
+    }
+    if heads!=1 || eyes.len()!=2 || mouth_lo.x>=mouth_hi.x {return false}
+    let mid=eyes[0].add(eyes[1]).scale(0.5)
+    let unit=(eyes[0].x-mid.x).abs()
+    let mouth=mouth_lo.add(mouth_hi).scale(0.5)
+    if unit<0.000001 || mouth.y>=mid.y || (mouth.x-mid.x).abs()>unit*0.7 ||
+        (eyes[1].y-eyes[0].y).abs()>unit*0.45 {return false}
+    let width=std.num.max(0.16,(mouth_hi.x-mouth_lo.x)*0.5/unit)
+    let cheek_y=(mouth.y-mid.y)*0.43/unit
+    for p in mut s.parts {
+        let n=p.name
+        let skin=n=="Face" || n=="Skull and jaw" || n=="Head" || n.starts_with("Cheek")
+        let optics=optical_layer(n)
+        if !(skin || optics || lid_layer(n) || lip_layer(n) || n.starts_with("Nose")) || !p.uv.is_empty() {continue}
+        let sclera=painted_sclera(n)
+        let pigment=p.colors.is_empty() && (skin || iris_layer(n) || sclera)
+        let base=math.Vec3.new((p.color/65536).to_f32(),((p.color/256)%256).to_f32(),(p.color%256).to_f32())
+        let lo=math.Vec3.splat(1.0e20)
+        let hi=lo.neg()
+        for v in p.points {
+            lo=lo.min(v)
+            hi=hi.max(v)
+        }
+        let center=lo.add(hi).scale(0.5)
+        let size=hi.sub(center).max(math.Vec3.splat(0.0000001))
+        if optics {p.roughness=if sclera {0.52} else {0.3}}
+        p.baked_normals=[]
+        for v in mut p.points {
+            let x=(v.x-mid.x)/unit
+            let y=(v.y-mid.y)/unit
+            let side=x.abs()-1.0
+            let front=smooth_unit(1.5+(v.z-mid.z)/unit*1.7)
+            let cheek=facial_field(side-0.09,y-cheek_y,1.04,0.82)*front
+            let mx=(v.x-mouth.x)/unit
+            let my=(v.y-mouth.y)/unit
+            if pigment {
+                let local=v.sub(center)
+                let u=local.x/size.x
+                let w=local.y/size.y
+                if skin {
+                    let blush=style.flush*(cheek+0.42*facial_field(x,y-cheek_y,0.35,0.34)*front)
+                    let warm=0.12*facial_field(mx,my+0.085,width*1.65,0.18)*front
+                    p.colors.push(base.mul(math.Vec3.new(1.0,1.0-blush-warm,1.0-0.6*blush-0.48*warm)))
+                } else if sclera {
+                    let shade=0.15*smooth_unit(w+0.26)+0.07*u*u
+                    p.colors.push(base.mul(math.Vec3.new(1.0-shade,1.0-shade,1.0-0.48*shade)))
+                } else {
+                    p.colors.push(radial_paint(base,u,w))
+                }
+            }
+            // Use one continuous field for skin, eyeliner, cornea and glints
+            // so the layers retain their order at grazing angles.
+            let globe=facial_field(side,y,0.72,0.59)
+            let orbit=facial_field(side,y-0.015,0.97,0.77)
+            let bridge=facial_field(x,y+0.19,0.34,0.70)
+            let corner=facial_field(mx.abs()-width,my,width*1.06,0.35)
+            let lip=facial_field(mx,my+0.084,width*1.25,0.17)
+            let arch=facial_field(side,y-0.63,0.83,0.52)
+            v.z+=unit*(0.046*cheek+front*(style.cornea*globe-0.041*orbit+0.028*bridge+0.024*lip-0.02*corner))
+            v.y+=unit*front*(style.smile*corner+style.brow*arch)
+        }
+    }
+    true
+}
+
+pub fn expressive(mut s:Scene) {
+    let style=FaceStyle {}
+    for p in s.parts {
+        if p.name=="Smile" {
+            style.smile=0.052
+            style.brow=0.042
+        }
+        if p.name=="Lip" {
+            // Keep a neutral expression on a split mouth. Give its lip
+            // line a little more contrast than the surrounding cheeks.
+            style.smile=0.006
+            style.brow= -0.032
+            style.flush=0.056
+        }
+    }
+    let _=sculpt_expression(mut s,style)
+}

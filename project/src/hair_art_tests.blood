@@ -1,0 +1,23 @@
+namespace bloodmodel
+
+test "pilot fringe has capped tapered locks with an unbroken fall and temple clearance" {
+    let s=Scene {width:748.0,height:2000.0,scale:0.001}
+    pilot_fringe(mut s)
+    pilot_temple(mut s,"Temple",-1.0)
+    pilot_temple(mut s,"Temple 2",1.0)
+    assert s.parts.len()==12
+    for p in s.parts {
+        assert p.valid()
+        let n=p.points.len()-2
+        assert n%40==0 && p.indices.len()==6*n
+        for r in 1..(n/40) {assert p.points[(r-1)*40].y>p.points[r*40].y}
+        let tip=p.points[n-40].x-p.points[n-20].x
+        assert tip>s.scale*0.5 && tip<s.scale*2.1
+        if p.name=="Temple" || p.name=="Temple 2" {
+            for v in p.points {
+                let y=s.height-v.y/s.scale
+                if y>223.0 && y<275.0 {assert v.z>3.0*s.scale}
+            }
+        }
+    }
+}
