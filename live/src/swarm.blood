@@ -1,0 +1,282 @@
+namespace bloodlive
+
+// World XZ navigation, metres and seconds. Each animal owns its state.
+// Slot 8 is an edge-triggered command. 3712..3775 are the leg timers.
+// A negative timer means the part is actively returning, even when the
+// automatic regeneration switch is turned off during the repair.
+priv fn swarm_clamp(x:f32, bound:f32) -> f32 {
+    std.num.max(-bound,std.num.min(bound,x))
+}
+
+priv fn swarm_angle(x:f32,z:f32) -> f32 {
+    if x*x+z*z<0.000000001 {return 0.0}
+    let s=if x<0.0 {-1.0f32} else {1.0f32}
+    let half=if z<0.0 {s*std.f32.PI} else {0.0f32}
+    if z.abs()<0.000001 {return s*1.5707963}
+    half+std.f32.atan(x/z)
+}
+
+priv fn swarm_delta(d:f32) -> f32 {
+    if d>std.f32.PI {return d-std.f32.TAU}
+    if d< -std.f32.PI {return d+std.f32.TAU}
+    d
+}
+
+priv fn swarm_regrow(mut a:[f32],size:u64,timer:u64,dt:f32,duration:f32) {
+    if a[size]>=1.0 {return}
+    if a[timer]>0.0 {
+        if a[5]<0.5 {return}
+        a[timer]-=dt
+        if a[timer]>0.0 {return}
+    }
+    a[timer]= -1.0
+    a[size]=std.num.min(1.0,a[size]+dt/duration)
+}
+
+priv fn swarm_damage(mut a:[f32],n:u64,heads:u64,dt:f32) {
+    let cmd=a[8]
+    let id=a[9].to_u64()
+    a[8]=0.0
+    if cmd==1.0 && id<n*2 {
+        a[640+48*id]=0.0
+        a[3712+id]=3.0
+    }
+    if cmd==2.0 && id>0 && id<n {
+        let k=128+16*id
+        a[k+4]=1.0
+        a[k+6]=5.0
+        a[k+7]=0.0
+    }
+    if cmd==3.0 && id<heads {
+        let k=32+24*id
+        a[k]=0.0
+        a[k+7]=4.0
+    }
+    if cmd==4.0 {
+        for i in 0..n*2 {a[3712+i]= -1.0}
+        for i in 0..heads {a[32+i*24+7]= -1.0}
+        for i in 1..n {a[128+i*16+6]= -1.0}
+    }
+    for i in 0..n*2 {
+        swarm_regrow(mut a,640+48*i,3712+i,dt,0.9)
+    }
+    for i in 0..heads {
+        swarm_regrow(mut a,32+24*i,32+24*i+7,dt,1.4)
+    }
+}
+
+// Segment record: XYZ, yaw, split, velocity, repair timer, time since
+// separation, smoothed cruising speed. Follow the actual previous link
+// position, so a turn travels along the chain instead of rotating it rigidly.
+priv fn swarm_drive(a:[f32],n:u64,start:u64)->f32 {
+    let load=0.0f32
+    let slots=0.0f32
+    for i in start..n {
+        if i>start && a[132+16*i]>0.5 {break}
+        load+=a[640+96*i]+a[688+96*i]
+        slots+=2.0
+    }
+    std.num.min(1.0,1.25*load/slots)
+}
+
+priv fn swarm_body(mut a:[f32],n:u64,dt:f32,reset:bool) {
+    let pieces=1.0f32
+    let docking=false
+    for i in 1..n {
+        let k=128+i*16
+        if a[k+4]<0.5 || reset {continue}
+        if a[5]>=0.5 && a[k+6]>0.0 {a[k+6]-=dt}
+        if a[k+6]<=0.0 {docking=true}
+    }
+    let terrain=a[0]
+    for i in 0..n {
+        let k=128+i*16
+        let prev=k-16
+        let x=a[k]
+        let z=a[k+2]
+        let yaw=a[k+3]
+        let old_x=x
+        let old_z=z
+        if reset {
+            // Bend the tail into the arena only for extra-long bodies.
+            yaw=std.num.max(0.0,i.to_f32()-16.0)*0.17
+            if i==0 {x=0.0;z=0.0}
+            else {
+                x=a[prev]-0.64*std.f32.sin(yaw)
+                z=a[prev+2]-0.64*std.f32.cos(yaw)
+            }
+            for j in 4..12 {a[k+j]=0.0}
+        } else {
+            if i==0 {
+                let dx=swarm_clamp(a[3],12.3)-x
+                let dz=swarm_clamp(a[4],12.3)-z
+                let distance=std.f32.sqrt(dx*dx+dz*dz)
+                let speed=a[2]*swarm_drive(a,n,i)
+                if docking {speed=std.num.min(speed,0.45)}
+                let delta=if distance<0.06 || speed<0.001 {0.0f32}
+                    else {swarm_delta(swarm_angle(dx,dz)-yaw)}
+                let rotate=swarm_clamp(delta,dt*(1.1+0.28*speed))
+                yaw=swarm_delta(yaw+rotate)
+                let throttle=1.0-0.92*smooth((delta.abs()-0.65)*0.77)
+                let wanted=std.num.min(speed*throttle,distance*2.5)
+                a[k+8]+=swarm_clamp(wanted-a[k+8],dt*3.6)
+                x+=dt*a[k+8]*std.f32.sin(yaw)
+                z+=dt*a[k+8]*std.f32.cos(yaw)
+            } else if a[k+4]>0.5 {
+                let forward=a[prev+3]
+                if a[k+6]>0.0 {
+                    // The severed train peels off into its own arc.
+                    let turn=if i%3==0 {-1.0f32} else {1.0f32}
+                    a[k+7]+=dt
+                    let spin=turn*(0.42+0.78*smooth(1.8-a[k+7]))
+                    let edge=std.num.max(x.abs(),z.abs())
+                    let home=swarm_delta(swarm_angle(-x,-z)-yaw)
+                    let steering=smooth((edge-9.4)/2.5)
+                    yaw=swarm_delta(yaw+dt*(spin*(1.0-steering)+swarm_clamp(home,1.65)*steering))
+                    let pace=(0.92+0.16*std.f32.cos(1.5*a[k+7]))*swarm_drive(a,n,i)
+                    x+=dt*pace*std.f32.sin(yaw)
+                    z+=dt*pace*std.f32.cos(yaw)
+                } else {
+                    // Approach the moving socket with finite speed. Close
+                    // the link only when both its position and heading fit.
+                    let dx=a[prev]-0.64*std.f32.sin(forward)-x
+                    let dz=a[prev+2]-0.64*std.f32.cos(forward)-z
+                    let gap=std.f32.sqrt(dx*dx+dz*dz)
+                    let blend=smooth((gap-0.12)/1.4)
+                    let dir=forward+swarm_delta(swarm_angle(dx,dz)-forward)*blend
+                    yaw=swarm_delta(yaw+swarm_clamp(swarm_delta(swarm_delta(dir)-yaw),2.8*dt))
+                    let step=std.num.min(1.0,dt*2.65/std.num.max(0.00001,gap))
+                    x+=step*dx
+                    z+=step*dz
+                    if gap<0.042 && swarm_delta(forward-yaw).abs()<0.12 {
+                        a[k+4]=0.0
+                        yaw=forward
+                    }
+                }
+                if a[k+4]>0.5 {pieces+=1.0}
+            }
+            if i>0 && a[k+4]<0.5 {
+                let dx=a[prev]-x
+                let dz=a[prev+2]-z
+                let ahead=a[prev+3]
+                let wanted=swarm_angle(dx,dz)
+                let bend=swarm_clamp(swarm_delta(wanted-ahead),0.36)
+                yaw=swarm_delta(ahead+bend)
+                x=a[prev]-0.64*std.f32.sin(yaw)
+                z=a[prev+2]-0.64*std.f32.cos(yaw)
+            }
+            x=swarm_clamp(x,13.98)
+            z=swarm_clamp(z,13.98)
+            let dx=x-old_x
+            let dz=z-old_z
+            a[k+5]=std.f32.sqrt(dx*dx+dz*dz)/dt
+        }
+        a[k]=x
+        a[k+1]=0.68+trail_height(x,z,terrain)
+        a[k+2]=z
+        a[k+3]=yaw
+    }
+    a[10]=pieces
+}
+
+// Claim one target per living head. Preference for the previous target
+// prevents a rapid exchange every time two moving orbs pass one another.
+priv fn swarm_heads(mut a:[f32],heads:u64,dt:f32,reset:bool) {
+    let yaw=a[131]
+    let sn=std.f32.sin(yaw)
+    let cs=std.f32.cos(yaw)
+    for i in 0..heads {
+        let k=32+i*24
+        let side=if i==0 {0.0f32} else if i==1 {-1.0f32} else {1.0f32}
+        let t=a[1]+i.to_f32()*2.09
+        let sway=if reset {0.0f32} else {0.055*std.f32.sin(t*2.8)}
+        let x=(side+sway)*cs+0.95*sn
+        let z=0.95*cs-(side+sway)*sn
+        let y=0.15+sway
+        let wanted=yaw+side*0.36+sway
+        let choice= -1.0f32
+        let amount=0.0f32
+        let best=1.0e6f32
+        let dest=16u64
+        if a[7]>0.5 && a[k]>0.96 && !reset {
+            for j in 0..3 {
+                let p=16+4*j
+                let used=false
+                // Reserve a moving target through impact and recoil. Later
+                // heads still carry their previous frame's assignment.
+                for h in 0..heads {
+                    let owner=32+h*24
+                    if a[owner+5]!=j.to_f32() {continue}
+                    if h<i || (h>i && a[owner]>0.96 && a[owner+6]>0.0) {used=true}
+                }
+                if used {continue}
+                if a[k+6]>0.0 && a[k+5]!=j.to_f32() {continue}
+                let dx=a[p]-x
+                let dy=a[p+1]-y
+                let dz=a[p+2]-z
+                let d=dx*dx+dy*dy+dz*dz
+                let penalty=if a[k+5]==j.to_f32() {0.0f32} else {0.65f32}
+                if d+penalty<best {
+                    best=d+penalty
+                    dest=p
+                    choice=j.to_f32()
+                }
+            }
+            let delta=swarm_delta(swarm_angle(a[dest]-x,a[dest+2]-z)-yaw)
+            wanted=yaw+swarm_clamp(delta,1.65)
+            let d2=a[dest]*a[dest]+a[dest+1]*a[dest+1]+a[dest+2]*a[dest+2]
+            let phase=a[k+8]
+            let next=phase+dt*(0.54+0.035*i.to_f32())
+            if next>=1.0 {next-=1.0}
+            a[k+8]=next
+            let windup=smooth(next/0.24)*(1.0-smooth((next-0.24)/0.17))
+            if d2<=14.44 && d2>=0.16 {
+                amount=smooth((next-0.24)/0.18)*(1.0-smooth((next-0.49)/0.35))
+                x=(x-0.26*sn*windup)*(1.0-amount)+amount*a[dest]
+                z=(z-0.26*cs*windup)*(1.0-amount)+amount*a[dest+2]
+                y=(y+0.35*windup)*(1.0-amount)+amount*a[dest+1]
+                if phase<0.43 && next>=0.43 {a[11]+=1.0}
+            }
+        } else {a[k+8]=0.25*i.to_f32()}
+        a[k+1]=a[128]+x
+        a[k+2]=a[129]+y
+        a[k+3]=a[130]+z
+        let turn=swarm_delta(wanted)
+        if reset {a[k+4]=0.0}
+        else {a[k+4]=swarm_delta(a[k+4]+swarm_clamp(swarm_delta(turn-a[k+4]),dt*5.5))}
+        a[k+5]=choice
+        a[k+6]=amount
+    }
+}
+
+@export("bm_swarm")
+pub fn swarm(mut a:[f32],count:u32,dt:f32,reset:u32)->u32 {
+    let n=count.to_u64()
+    if a.len()!=4608 || n<2 || n>32 || !(dt>=0.0 && dt<=0.1) ||
+        (reset==0 && dt<=0.0) || !(a[6]==1.0 || a[6]==3.0) ||
+        !(a[9]>=0.0 && a[9]<64.0) || !(a[2]>=0.0 && a[2]<=2.4) {return 0}
+    for k in 0..28 {if !a[k].is_finite() {return 0}}
+    if !(a[8]>=0.0 && a[8]<=4.0) || a[8].to_u64().to_f32()!=a[8] ||
+        a[9].to_u64().to_f32()!=a[9] {return 0}
+    let heads=a[6].to_u64()
+    if reset!=0 {
+        a[8]=0.0
+        a[11]=0.0
+        for i in 0..2*n {
+            a[640+48*i]=1.0
+            a[3712+i]=0.0
+        }
+        for i in 0..3 {
+            let k=32+24*i
+            a[k]=if i<heads {1.0} else {0.0}
+            a[k+7]=0.0
+        }
+    } else {swarm_damage(mut a,n,heads,dt)}
+    // Fixed anatomy omissions remain absent even after a full repair.
+    for i in 0..2*n {
+        if a[3776+i]>0.5 {a[640+48*i]=0.0}
+    }
+    swarm_body(mut a,n,dt,reset!=0)
+    swarm_heads(mut a,heads,dt,reset!=0)
+    1
+}

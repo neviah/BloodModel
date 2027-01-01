@@ -1,0 +1,170 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Onyx / BloodModel</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b171c;color:#ecf3ee;font:15px system-ui;display:grid;grid-template-columns:1fr 282px;height:100dvh}
+main{position:relative;min-width:0;overflow:hidden}canvas{width:100%;height:100%;position:absolute;touch-action:none}#hud{pointer-events:none}
+aside{padding:25px;background:#101f24;border-left:1px solid #33494b;overflow:auto}
+small,h2,output{font:600 11px monospace;letter-spacing:1.65px;color:#81daca;text-transform:uppercase}
+h1{font-size:32px;letter-spacing:-1.4px;margin:4px 0}p{margin:6px 0 15px;color:#adc0bf;line-height:1.5;font-size:13px}
+h2{margin:23px 0 10px;border-top:1px solid #304245;padding-top:16px;color:#eeb979}
+div{display:flex;gap:7px;margin:7px 0}button{flex:1;padding:10px 4px;background:#203439;color:#f2f6ef;border:1px solid #385056;border-radius:7px;font:600 13px system-ui;cursor:pointer}
+button:hover{border-color:#eab063}button.on{background:#78d5bf;color:#102226;border-color:transparent}input{accent-color:#77d8c2}label{display:block;font-size:13px;margin-top:12px}output{float:right}#speed{width:100%;margin:10px 0}
+@media(max-width:740px){body{grid-template-columns:1fr;grid-template-rows:58dvh auto}aside{padding:16px}}
+</style>
+<main><canvas id="stage"></canvas><canvas id="hud"></canvas></main>
+<aside>
+<small>BloodModel &nbsp; / &nbsp; Field lab</small>
+<h1>Onyx</h1><p id="sub"></p>
+<div><button id="pause">Pause</button><button id="reset">Reset</button></div>
+<label>Travel speed <output id="pace"></output><input type="range" min="0" max="2.4" step=".05" id="speed" value="1.65"></label>
+<div><button id="patrol">Patrol</button><button id="land">Ridges</button></div>
+<h2>Damage &amp; repair</h2>
+<div><button id="leg">Lose leg</button><button id="cut">Split body</button></div>
+<div><button id="heal">Regenerate</button><button id="auto">Auto repair</button></div>
+<h2>Target practice</h2>
+<div><button id="heads">Three heads</button><button id="attack">Strike</button></div>
+<div><button id="sever">Sever active head</button></div>
+<h2>Field controls</h2>
+<p>Click terrain to steer. Drag to orbit and scroll to zoom. Shift-click a foot to remove its leg.</p>
+<p>Changing head count restarts the run. Split sections roam until repair calls them back.</p>
+</aside>
+<script>window.onerror=msg=>document.getElementById('sub').textContent=msg</script>
+<script type="module">
+/* KERNEL */
+function decode(s){return Uint8Array.from(atob(s),v=>v.charCodeAt(0))}
+const $=id=>document.getElementById(id),stage=$('stage'),hud=$('hud'),ctx=hud.getContext('2d')
+const draw=makeRenderer(stage,model,sim),{a,count}=sim
+const {sin,cos,min,max,hypot}=Math
+let yaw=-.86,pitch=.65,zoom=1,paused=false,patrol=true,project,center,span
+let route=0,drag=null,age=0,leg=0
+const path=[[6,3],[5,-5],[-4,-6],[-6,4],[1,7]]
+function tick(){
+  if(patrol){
+    if(hypot(a[3]-a[128],a[4]-a[130])<1.5)route=(route+1)%path.length
+    a.set(path[route],3)
+  }
+  sim.step()
+}
+function reset(h=1,t=1,skip=330){
+  route=leg=0;patrol=true;center=null;zoom=1
+  sim.reset(h,t);a[2]=+$('speed').value
+  for(let i=0;i<skip;i++)tick()
+}
+function render(snap=false){
+  const w=stage.width,h=stage.height
+  const points=[],feet=[]
+  let alive=0,planted=0
+  for(let i=0;i<count;i++){
+    let k=128+16*i
+    points.push([a[k],a[k+1],a[k+2]])
+    for(let r=640+96*i;r<=688+96*i;r+=48){
+      const pos=[a[r+7],a[r+8],a[r+9]]
+      feet.push(pos)
+      if(a[r]>.01){points.push(pos);alive+=+(a[r]>=.99);planted+=a[r+10]}
+    }
+  }
+  const targets=[]
+  for(let i=0;i<3;i++){
+    const k=32+i*24,r=16+i*4
+    if(a[k]>0)points.push([a[k+1]+sin(a[k+4]),a[k+2]+.5,a[k+3]+cos(a[k+4])])
+    targets.push([a[128]+a[r],.68+sim.ground(a[128],a[130])+a[r+1],a[130]+a[r+2]])
+  }
+  if(a[7])points.push(...targets)
+  const X=points.map(([x,y,z])=>x*cos(yaw)-z*sin(yaw))
+  const Y=points.map(([x,y,z])=>y*cos(pitch)-(x*sin(yaw)+z*cos(yaw))*sin(pitch))
+  const mid=b=>(min(...b)+max(...b))/2,range=b=>max(...b)-min(...b)
+  const u=mid(X),v=(.62*cos(pitch)-mid(Y))/sin(pitch)
+  const next=[u*cos(yaw)+v*sin(yaw),.62,v*cos(yaw)-u*sin(yaw)]
+  const height=max((range(X)+2)*h/w,(range(Y)+2)*1.23)/zoom
+  if(!center||snap){center=next;span=height}
+  center=center.map((x,i)=>x+.19*(next[i]-x));span+=.19*(height-span)
+  project=draw(center,yaw,pitch,span)
+  ctx.clearRect(0,0,w,h)
+  function ring(p,r,color){
+    const [x,y]=project(p)
+    ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2
+    ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.stroke()
+    ctx.beginPath();ctx.arc(x,y,3,0,7);ctx.fill()
+  }
+  if(!patrol)ring([a[3],sim.ground(a[3],a[4]),a[4]],11,'#94ffde')
+  if(a[7])targets.forEach((p,i)=>ring(p,10+3*sin(6*a[1]+i),'#ffb960'))
+  ctx.fillStyle='#07161bcc';ctx.fillRect(16,16,min(434,w-32),38)
+  ctx.fillStyle='#b5f7e5';ctx.font='bold '+(w<480?11:14)+'px monospace'
+  ctx.fillText(alive+' LEGS   '+planted+' PLANTED   '+a[10]+' '+(a[10]===1?'BODY':'BODIES')+'   '+a[11]+' HITS',28,40)
+  for(const [id,v] of Object.entries({patrol,land:a[0],auto:a[5],heads:a[6]===3,attack:a[7]}))$(id).classList.toggle('on',!!v)
+  $('pause').textContent=paused?'Resume':'Pause'
+  $('pace').textContent=a[2].toFixed(2)+' m/s'
+}
+function command(c,i){sim.command(c,i);tick()}
+$('sub').textContent=count+' armored segments / '+sim.legs+' legs'
+$('pause').onclick=()=>paused=!paused
+$('reset').onclick=()=>{paused=false;$('speed').value=1.65;yaw=-.86;pitch=.65;reset()}
+$('speed').oninput=e=>a[2]=+e.target.value
+$('patrol').onclick=()=>patrol=!patrol
+$('auto').onclick=()=>a[5]=1-a[5]
+$('land').onclick=()=>{a[0]=1-a[0];tick()}
+$('heads').onclick=()=>reset(4-a[6],a[0])
+$('attack').onclick=()=>{a[7]=1-a[7];tick()}
+$('sever').onclick=()=>{for(let j=a[6]-1;j>=0;j--)if(a[32+j*24])return command(3,j)}
+$('leg').onclick=()=>{
+  for(let i=0;i<2*count;i++){
+    leg=(leg+1)%(2*count)
+    if(a[640+leg*48])return command(1,leg)
+  }
+}
+$('cut').onclick=()=>{
+  let start=0,best=1,idx
+  for(let i=1;i<=count;i++)if(i===count||a[132+i*16]){
+    if(i-start>best){best=i-start;idx=start+Math.floor(best/2)}
+    start=i
+  }
+  if(idx)command(2,idx)
+}
+$('heal').onclick=()=>command(4)
+stage.onpointerdown=e=>{stage.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]}
+stage.onpointermove=e=>{
+  if(!drag)return
+  yaw=drag[2]-(e.clientX-drag[0])*.008;pitch=min(1.52,max(.20,drag[3]+(e.clientY-drag[1])*.006))
+}
+stage.onpointercancel=()=>drag=null
+stage.onpointerup=e=>{
+  const d=drag;drag=null
+  if(!d||hypot(e.clientX-d[0],e.clientY-d[1])>5)return
+  if(e.shiftKey){
+    let best=42,id
+    for(let i=0;i<2*count;i++){
+      const k=640+i*48,[x,y]=project(a.slice(k+7,k+10)),dist=hypot(x-e.offsetX,y-e.offsetY)
+      if(a[k]&&dist<best){best=dist;id=i}
+    }
+    if(id!=null)command(1,id)
+    return
+  }
+  const u=(e.offsetX-stage.width/2)*span/stage.height,v=(stage.height/2-e.offsetY)*span/stage.height
+  let y=0
+  for(let i=0;i<6;i++){
+    const z=((y-center[1])*cos(pitch)-v)/sin(pitch)
+    a[3]=max(-12.3,min(12.3,center[0]+u*cos(yaw)+z*sin(yaw)))
+    a[4]=max(-12.3,min(12.3,center[2]-u*sin(yaw)+z*cos(yaw)))
+    y=sim.ground(a[3],a[4])
+  }
+  patrol=false
+}
+stage.onwheel=e=>{e.preventDefault();zoom=min(5,max(.5,zoom*Math.exp(-.001*e.deltaY)))}
+function resize(){
+  if(stage.width!==stage.clientWidth||stage.height!==stage.clientHeight){
+    hud.width=stage.width=stage.clientWidth;hud.height=stage.height=stage.clientHeight
+  }
+}
+let last=performance.now()
+function frame(now){
+  resize()
+  if(!paused)age+=min(.1,(now-last)/1000)
+  last=now
+  while(age>=1/120){tick();age-=1/120}
+  render()
+  requestAnimationFrame(frame)
+}
+reset();resize()
+/* PROOF */
+requestAnimationFrame(frame)
+</script></html>

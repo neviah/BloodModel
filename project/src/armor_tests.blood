@@ -1,0 +1,30 @@
+namespace bloodmodel
+
+test "armored chain supplies complete named rigid groups and closed shells" {
+    let s=Scene {width:1000.0,height:1000.0,scale:0.01}
+    armor(mut s,16,3)
+    let legs=0u64
+    let knees=0u64
+    let segments=0u64
+    let heads=0u64
+    let triangles=0u64
+    let floor=100.0f32
+    for p in s.parts {
+        assert p.valid() && lod_volume(p)>0.0
+        assert p.indices.len()==6*(p.points.len()-2)
+        triangles+=p.indices.len()/3
+        for v in p.points {floor=std.num.min(floor,v.y)}
+        if p.name.ends_with(" toe") {
+            assert p.name.starts_with("D")
+            legs+=1
+        }
+        if p.name.ends_with(" coxa") {
+            assert p.name.starts_with("U")
+            knees+=1
+        }
+        if p.name.ends_with(" core") {segments+=1}
+        if p.name.ends_with(" skull") {heads+=1}
+    }
+    assert legs==32 && knees==32 && segments==16 && heads==3
+    assert floor.abs()<0.00001 && triangles<300000
+}

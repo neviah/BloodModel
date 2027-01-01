@@ -1,0 +1,187 @@
+namespace bloodlive
+
+// Ground in metres, shared by the contact solver and the rendered mesh.
+// A rounded step and two tilted ridges cross a field of low rubble.
+priv fn trail_height(x:f32,z:f32,terrain:f32) -> f32 {
+    if terrain<=0.0 {return 0.0}
+    let u=z+0.33*x
+    let ripple=0.041*std.f32.sin(2.54*x+1.1*z)*std.f32.cos(3.49*z-1.7*x)
+    let bank=0.092*std.f32.sin(1.11*x+0.49*z)
+    let step=0.14*(smooth((u-0.35)*2.3)-smooth((u-2.8)*1.7))
+    let ridge=std.f32.cos(1.23*z-0.67*x)
+    (bank+ripple+step+0.13*smooth((ridge-0.64)*2.7))*std.num.min(terrain,1.0)
+}
+
+@export("bm_ground")
+pub fn ground_sample(x:f32,z:f32,terrain:f32) -> f32 {
+    trail_height(x,z,terrain)
+}
+
+// Exact two-link solution. Rotate the rest thigh into the segment frame
+// and project it onto the circle of valid knees. This fixes the bend side
+// without forcing the feet to slide during turns.
+priv fn crawler_knee(mut a:[f32],k:u64,side:f32,sn:f32,cs:f32) {
+    let dx=a[k+7]-a[k+1]
+    let dy=a[k+8]-a[k+2]
+    let dz=a[k+9]-a[k+3]
+    let length=std.num.max(0.0001,std.f32.sqrt(dx*dx+dy*dy+dz*dz))
+    let x=dx/length
+    let y=dy/length
+    let z=dz/length
+    let px=side*0.53*cs+0.09*sn
+    let py=0.22f32
+    let pz=0.09*cs-side*0.53*sn
+    let dot=px*x+py*y+pz*z
+    px-=dot*x
+    py-=dot*y
+    pz-=dot*z
+    let squared=std.num.max(0.000001,px*px+py*py+pz*pz)
+    let t=(length*length+0.3374-0.9749)/(2.0*length)
+    let h=std.f32.sqrt(std.num.max(0.0,0.3374-t*t)/squared)
+    a[k+4]=a[k+1]+x*t+px*h
+    a[k+5]=a[k+2]+y*t+py*h
+    a[k+6]=a[k+3]+z*t+pz*h
+}
+
+// Segment slots 12..15 store support height, load fraction, gait phase
+// and previous velocity. Leg slots 11..21 hold swing fraction, gap bias,
+// stance duration, previous nominal socket XZ, takeoff XZ, landing XZ,
+// swing duration and previous health. Contact positions are world space.
+@export("bm_gait")
+pub fn gait(mut a:[f32],count:u32,dt:f32,reset:u32) -> u32 {
+    if a.len()!=4608 || count<2 || count>32 || !(dt>=0.0 && dt<=0.1) {return 0}
+    let n=count.to_u64()
+    let land=a[0]
+    if !land.is_finite() {return 0}
+    for i in 0..n {
+        let j=128+16*i
+        for b in 0..6 {if !a[j+b].is_finite() || a[j+b].abs()>1.0e5 {return 0}}
+        for side in 0..2 {
+            let health=a[640+48*(2*i+side)]
+            if !(health>=0.0 && health<=1.0) {return 0}
+        }
+    }
+    for i in 0..n {
+        let j=128+16*i
+        let base=640+96*i
+        let x=a[j]
+        let z=a[j+2]
+        let (sn,cs)=std.f32.sin_cos(a[j+3])
+        let speed=std.num.min(3.5,a[j+5].abs())
+        // Each local pair shares its load with the immediate intact
+        // sections. Severed links cannot supply support to either side.
+        let fore=i>0 && a[j+4]<=0.5
+        let aft=i+1<n && a[j+20]<=0.5
+        let load=a[base]+a[base+48]
+        let slots=2.0f32
+        if fore {load+=0.50*(a[base-96]+a[base-48]);slots+=1.0}
+        if aft {load+=0.50*(a[base+96]+a[base+144]);slots+=1.0}
+        let support=load/slots
+        let left=trail_height(x-1.32*cs+0.31*sn,z+1.32*sn+0.31*cs,land)
+        let right=trail_height(x+1.32*cs+0.31*sn,z-1.32*sn+0.31*cs,land)
+        let center=trail_height(x,z,land)
+        let offset=0.36*(left+right-2.0*center)-0.16*(1.0-support)
+        let blend=std.num.min(1.0,dt*14.0)
+        if reset!=0 {
+            a[j+12]=offset
+            let start=0.999+0.79*i.to_f32()
+            a[j+14]=start-start.floor()
+            a[j+15]=speed
+        }
+        a[j+12]+=(offset-a[j+12])*blend
+        a[j+13]=support
+        a[j+15]+=(speed-a[j+15])*blend
+        a[j+1]=center+0.68+a[j+12]
+        let hz=1.21+0.70*a[j+15]
+        let cycle=dt*hz
+        let phase=a[j+14]+cycle
+        if reset==0 {a[j+14]=phase-phase.floor()}
+        for side in 0..2 {
+            let k=base+48*side
+            let sign=if side==0 {-1.0f32} else {1.0f32}
+            let health=a[k]
+            let before=if fore {1.0-a[k-96]} else {0.0f32}
+            let behind=if aft {1.0-a[k+96]} else {0.0f32}
+            let bias=0.17*(before-behind)
+            let spread=1.32+0.065*(1.0-support)
+            let foot_x=x+sign*spread*cs+(0.31+bias)*sn
+            let foot_z=z-sign*spread*sn+(0.31+bias)*cs
+            a[k+1]=x+sign*0.40*cs
+            a[k+2]=a[j+1]-0.02
+            a[k+3]=z-sign*0.40*sn
+            let vx=(foot_x-a[k+14])/std.num.max(0.00001,dt)
+            let vz=(foot_z-a[k+15])/std.num.max(0.00001,dt)
+            a[k+12]=bias
+            a[k+14]=foot_x
+            a[k+15]=foot_z
+            if reset!=0 || health<=0.01 || a[k+21]<=0.01 {
+                a[k+7]=foot_x
+                a[k+8]=trail_height(foot_x,foot_z,land)
+                a[k+9]=foot_z
+                a[k+10]=if health>0.01 {1.0} else {0.0}
+                a[k+11]=1.0
+                a[k+13]=0.0
+                a[k+21]=health
+                crawler_knee(mut a,k,sign,sn,cs)
+                continue
+            }
+            a[k+21]=health
+            let drift_x=foot_x-a[k+7]
+            let drift_z=foot_z-a[k+9]
+            let drift2=drift_x*drift_x+drift_z*drift_z
+            let t=a[j+14]+0.5*side.to_f32()
+            let beat=t-t.floor()<cycle
+            let progress=a[k+11]
+            let walking=speed>0.024 || drift2>0.0025
+            // Lift earlier if the support polygon is turning away from
+            // an anchored foot, even when forward speed is close to zero.
+            if progress>=1.0 && ((beat && walking) || drift2>0.175) {
+                a[k+16]=a[k+7]
+                a[k+17]=a[k+9]
+                let stride=0.64/hz
+                let advance=std.num.min(stride,0.57/std.num.max(0.001,std.f32.sqrt(vx*vx+vz*vz)))
+                a[k+18]=foot_x+vx*advance
+                a[k+19]=foot_z+vz*advance
+                a[k+20]=(0.27+0.10*support)/hz
+                progress=0.0
+            }
+            if progress<1.0 {
+                progress=std.num.min(1.0,progress+dt/std.num.max(0.001,a[k+20]))
+                let arc=smooth(progress)
+                a[k+7]=a[k+16]+arc*(a[k+18]-a[k+16])
+                a[k+9]=a[k+17]+arc*(a[k+19]-a[k+17])
+            }
+            let lift=4.0*progress*(1.0-progress)
+            let clearance=lift*lift*(0.17+0.028*speed)
+            // A sudden turn or a docking correction may invalidate a
+            // predicted landing. Shorten it toward the socket, sampling
+            // the actual ground again. Release an overextended stance
+            // before relocating the foot so it never reports a sliding pin.
+            for attempt in 0..6 {
+                a[k+8]=trail_height(a[k+7],a[k+9],land)+clearance
+                let dx=a[k+7]-a[k+1]
+                let dy=a[k+8]-a[k+2]
+                let dz=a[k+9]-a[k+3]
+                let span=dx*dx+dy*dy+dz*dz
+                if (span<=2.414 && span>=0.18) || attempt==5 {break}
+                if progress>=1.0 && a[k+10]>0.5 {
+                    progress=0.0
+                    a[k+18]=foot_x
+                    a[k+19]=foot_z
+                    a[k+20]=0.25/hz
+                }
+                a[k+7]+=(foot_x-a[k+7])*0.42
+                a[k+9]+=(foot_z-a[k+9])*0.42
+            }
+            if progress==0.0 {
+                a[k+16]=a[k+7]
+                a[k+17]=a[k+9]
+            }
+            a[k+10]=if progress>=1.0 {1.0} else {0.0}
+            a[k+11]=progress
+            a[k+13]=if progress>=1.0 {a[k+13]+dt} else {0.0}
+            crawler_knee(mut a,k,sign,sn,cs)
+        }
+    }
+    1
+}

@@ -1,5 +1,7 @@
 # BloodModel
 
+Try [Onyx, the armored centipede](CREATURES.md#onyx) in the development build. Walk on ridges, remove legs, split the chain, regrow heads and export three animation clips.
+
 The development build includes a [facial sculpt and close-up review guide](FACIAL.md) for the studio pilot.
 
 **Turn reference pictures into editable 3D models with a coding agent.** BloodModel builds meshes, fits them to drawings and exports self-contained GLB files. The geometry, rigging, animation and physics code is written in [Blood](https://github.com/anomalyco/blood). It runs locally on the CPU.

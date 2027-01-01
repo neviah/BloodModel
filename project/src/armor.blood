@@ -1,0 +1,180 @@
+namespace bloodmodel
+
+// A lamellar shell over an articulated arthropod. Authored directly in
+// metres to share the neutral pivots with the runtime and clip baker.
+priv const AX_BELLY:u32=0x102237
+priv const AX_INK:u32=0x081727
+priv const AX_CUIRASS:u32=0x147b84
+priv const AX_JADE:u32=0x1c9c9b
+priv const AX_EDGE:u32=0x54d6c1
+priv const AX_GOLD:u32=0xd79b50
+priv const AX_FLARE:u32=0xff9a29
+priv const AX_LIGHT:u32=0xffef98
+
+priv fn ax_part(label:str,c:u32) -> Part {
+    let metal=if c==AX_GOLD {0.65f32} else if c==AX_FLARE || c==AX_LIGHT {0.0f32} else {0.28f32}
+    Part {name:label.clone(),color:c,roughness:0.41,metal}
+}
+
+// Chamfered ferrules, shafts and pointed blades. Orient each section in
+// the plane normal to the shaft instead of scaling a world-space sphere.
+priv fn ax_shaft(mut s:Scene,label:str,c:u32,a:math.Vec3,b:math.Vec3,r:f32,q:f32) {
+    let p=ax_part(label,c)
+    let d=b.sub(a)
+    let w=d.normalize_or_zero()
+    let u=w.cross(if w.y.abs()>0.91 {math.Vec3.X} else {math.Vec3.Y}).normalize_or_zero()
+    let v=w.cross(u)
+    for t in [0.0f32,0.085,0.90,1.0] {
+        let radius=(r+(q-r)*t)*(if t==0.0 || t==1.0 {0.82f32} else {1.0f32})
+        p.ring(a.add(d.scale(t)),u.scale(radius),v.scale(radius),10)
+    }
+    p.close(a,b,10)
+    s.parts.push(move p)
+}
+
+priv fn ax_gem(mut s:Scene,label:str,c:u32,o:math.Vec3,x:f32,y:f32,z:f32) {
+    let p=ax_part(label,c)
+    for i in 1..8 {
+        let (sn,cs)=std.f32.sin_cos(std.f32.PI*i.to_f32()/8.0)
+        p.ring(o.add(math.Vec3.Y.scale(y*cs)),math.Vec3.X.scale(x*sn),math.Vec3.Z.scale(z*sn),14)
+    }
+    p.close(o.add(math.Vec3.Y.scale(y)),o.sub(math.Vec3.Y.scale(y)),14)
+    s.parts.push(move p)
+}
+
+// Sweep a thick, ridged shield along Z. The rear rim is a second
+// narrow closed shell. A shear draws the mirrored chevron into a point.
+priv fn ax_shield(mut s:Scene,name:str,o:math.Vec3,width:f32,depth:f32,tall:f32,c:u32) {
+    for trim in [false,true] {
+        let p=ax_part(if trim {"$name piping"} else {name.clone()},if trim {AX_GOLD} else {c})
+        let start=o
+        let end=o
+        for j in 0..7 {
+            let zs=[-1.0f32,-0.91,-0.78,-0.35,0.22,0.72,1.0]
+            let rs=[0.90f32,1.0,1.015,0.993,0.944,0.822,0.69]
+            let z=if trim {-0.958+0.025*j.to_f32()} else {zs[j]}
+            let radius=if trim {if j==0 || j==6 {0.97f32} else {1.025f32}} else {rs[j]}
+            let origin=o.add(math.Vec3.Z.scale(z*depth))
+            p.ring(origin,math.Vec3.X.scale(width*radius),math.Vec3.Y.scale(tall*radius),20)
+            if j==0 {start=origin}
+            end=origin
+        }
+        p.close(start,end,20)
+        for v in mut p.points {
+            let x=(v.x-o.x)/width
+            let y=(v.y-o.y)/tall
+            v.z+=depth*(0.40*x.abs()-0.21*y)
+            v.y-=tall*(0.26*x.abs()+0.25*x*x)
+        }
+        s.parts.push(move p)
+    }
+}
+
+priv fn ax_leg(mut s:Scene,id:u64,x:f32,z:f32) {
+    let hip=math.Vec3.new(x*0.40,0.66,z)
+    let knee=math.Vec3.new(x*0.93,0.88,z+0.09)
+    let foot=math.Vec3.new(x*1.32,0.0,z+0.31)
+    let t=knee.sub(hip)
+    let b=foot.sub(knee)
+    let mid=hip.add(t.scale(0.50))
+    let ankle=knee.add(b.scale(0.76))
+    let shin=knee.add(b.scale(0.38)).add(math.Vec3.new(x*0.096,0.042,-0.038))
+    let toe=foot.add(math.Vec3.Y.scale(0.009))
+    ax_gem(mut s,"U$id socket",AX_GOLD,hip,0.14,0.142,0.143)
+    ax_shaft(mut s,"U$id coxa",AX_BELLY,hip,knee,0.115,0.073)
+    ax_shaft(mut s,"U$id guard",AX_CUIRASS,hip.add(t.scale(0.21)),hip.add(t.scale(0.79)),0.134,0.104)
+    ax_shaft(mut s,"U$id cuff",AX_GOLD,hip.add(t.scale(0.70)),hip.add(t.scale(0.80)),0.113,0.11)
+    ax_shaft(mut s,"U$id vane",AX_EDGE,mid.add(math.Vec3.Y.scale(0.067)),
+        mid.add(math.Vec3.new(x*0.088,0.163,-0.185)),0.071,0.008)
+    ax_gem(mut s,"D$id hinge",AX_INK,knee,0.127,0.128,0.115)
+    ax_shaft(mut s,"D$id pivot",AX_GOLD,knee.sub(math.Vec3.Z.scale(0.124)),knee.add(math.Vec3.Z.scale(0.124)),0.078,0.078)
+    ax_gem(mut s,"D$id pivot light",AX_FLARE,knee.add(math.Vec3.Z.scale(0.124)),0.046,0.046,0.016)
+    ax_shaft(mut s,"D$id tibia",AX_BELLY,knee,ankle,0.098,0.057)
+    ax_shaft(mut s,"D$id blade",AX_CUIRASS,knee,shin,0.105,0.123)
+    ax_shaft(mut s,"D$id greave",AX_JADE,shin,ankle,0.123,0.045)
+    ax_shaft(mut s,"D$id spur",AX_GOLD,shin,shin.add(math.Vec3.new(0.092*x,0.10,-0.18)),0.068,0.009)
+    ax_gem(mut s,"D$id heel",AX_GOLD,ankle,0.076,0.073,0.076)
+    ax_shaft(mut s,"D$id claw",AX_INK,ankle,toe,0.068,0.018)
+    ax_gem(mut s,"D$id toe",AX_FLARE,toe,0.025,0.009,0.026)
+}
+
+priv fn ax_segment(mut s:Scene,id:u64,count:u64) {
+    let z= -0.64*id.to_f32()
+    let c=math.Vec3.new(0.0,0.68,z)
+    let banner=id%4==0
+    let big=id==0 || id+1==count
+    let width=if big {0.55f32} else if banner {0.53f32} else {0.49f32}
+    let high=if big {0.32f32} else {0.285f32}
+    ax_gem(mut s,"S$id core",AX_BELLY,c,0.446,0.286,0.478)
+    ax_shield(mut s,"S$id shell",c.add(math.Vec3.Y.scale(0.095)),width,0.373,high,
+        if banner {AX_JADE} else {AX_CUIRASS})
+    let crest=c.add(math.Vec3.new(0.0,high+0.08,-0.03))
+    let rise=if big {0.38f32} else if banner {0.26f32} else {0.16f32}
+    ax_shaft(mut s,"S$id ridge",AX_BELLY,crest.sub(math.Vec3.Y.scale(0.066)),
+        crest.add(math.Vec3.new(0.0,rise,-0.398)),0.128,0.011)
+    ax_gem(mut s,"S$id spine ember",AX_FLARE,crest.add(math.Vec3.new(0.0,0.019,0.092)),0.057,0.064,0.124)
+    for j in 0..2 {
+        let x=if j==0 {-1.0f32} else {1.0f32}
+        let edge=c.add(math.Vec3.new(0.326*x,0.156,0.006))
+        let tip=edge.add(math.Vec3.new(0.294*x,if banner {0.29f32} else {0.19f32},-0.31))
+        ax_shaft(mut s,"S$id shoulder $j",AX_BELLY,edge,tip,0.116,0.015)
+        ax_shaft(mut s,"S$id gold barb $j",AX_GOLD,edge.add(tip.sub(edge).scale(0.65)),tip,0.058,0.009)
+        ax_gem(mut s,"S$id vent $j",AX_FLARE,c.add(math.Vec3.new(x*0.444,0.083,0.074)),0.04,0.053,0.111)
+        ax_leg(mut s,id*2+j,x,z)
+        if id+1==count {
+            let a=c.add(math.Vec3.new(x*0.216,0.017,-0.20))
+            let b=c.add(math.Vec3.new(x*0.50,0.105,-0.73))
+            let d=c.add(math.Vec3.new(x*0.276,0.414,-1.143))
+            ax_shaft(mut s,"S$id fork $j",AX_CUIRASS,a,b,0.163,0.102)
+            ax_gem(mut s,"S$id caudal joint $j",AX_GOLD,b,0.107,0.114,0.116)
+            ax_shaft(mut s,"S$id sting $j",AX_EDGE,b,d,0.098,0.013)
+        }
+    }
+}
+
+priv fn ax_head(mut s:Scene,id:u64) {
+    let offset=if id==0 {0.0f32} else if id==1 {-1.0f32} else {1.0f32}
+    let a=math.Vec3.new(0.0,0.68,0.0)
+    let o=math.Vec3.new(offset,0.83,0.95)
+    let d=o.sub(a)
+    ax_shaft(mut s,"N$id neck",AX_INK,a,o,0.212,0.223)
+    for j in 0..4 {
+        let t=0.21+0.14*j.to_f32()
+        ax_shaft(mut s,"N$id collar $j",if j==2 {AX_GOLD} else {AX_CUIRASS},
+            a.add(d.scale(t)),a.add(d.scale(t+0.108)),0.261,0.244)
+    }
+    ax_gem(mut s,"H$id skull",AX_BELLY,o,0.435,0.337,0.503)
+    ax_shield(mut s,"H$id crown",o.add(math.Vec3.new(0.0,0.167,0.019)),0.455,0.427,0.265,AX_JADE)
+    ax_shaft(mut s,"H$id crest",AX_GOLD,o.add(math.Vec3.new(0.0,0.417,-0.279)),o.add(math.Vec3.new(0.0,0.27,0.488)),0.069,0.023)
+    ax_gem(mut s,"H$id diadem",AX_FLARE,o.add(math.Vec3.new(0.0,0.413,-0.027)),0.076,0.049,0.114)
+    for j in 0..2 {
+        let sign=if j==0 {-1.0f32} else {1.0f32}
+        let eye=o.add(math.Vec3.new(sign*0.27,0.128,0.36))
+        ax_gem(mut s,"H$id orbital $j",AX_INK,eye,0.184,0.128,0.115)
+        ax_gem(mut s,"H$id lens $j",AX_FLARE,eye.add(math.Vec3.new(sign*0.016,0.01,0.039)),0.159,0.094,0.116)
+        ax_gem(mut s,"H$id fire $j",AX_LIGHT,eye.add(math.Vec3.new(sign*0.023,0.023,0.137)),0.076,0.062,0.031)
+        let root=o.add(math.Vec3.new(sign*0.247,-0.147,0.26))
+        let joint=o.add(math.Vec3.new(sign*0.402,-0.208,0.632))
+        ax_gem(mut s,"H$id cheek $j",AX_GOLD,root,0.139,0.13,0.159)
+        ax_shaft(mut s,"H$id mandible $j",AX_CUIRASS,root,joint,0.119,0.091)
+        ax_gem(mut s,"H$id jaw joint $j",AX_BELLY,joint,0.098,0.103,0.102)
+        ax_shaft(mut s,"H$id fang $j",AX_GOLD,joint,o.add(math.Vec3.new(sign*0.086,-0.028,0.914)),0.092,0.009)
+        ax_shaft(mut s,"H$id tooth $j",AX_EDGE,joint,o.add(math.Vec3.new(sign*0.183,-0.15,0.622)),0.055,0.009)
+        let brow=o.add(math.Vec3.new(sign*0.236,0.31,0.075))
+        let horn=o.add(math.Vec3.new(sign*0.435,0.61,-0.391))
+        ax_shaft(mut s,"H$id horn $j",AX_BELLY,brow,horn,0.135,0.044)
+        ax_shaft(mut s,"H$id horn tip $j",AX_GOLD,horn.sub(horn.sub(brow).scale(0.12)),
+            horn.add(math.Vec3.new(sign*0.043,0.109,-0.164)),0.066,0.009)
+        let bend=o.add(math.Vec3.new(sign*0.416,0.641,0.522))
+        let end=o.add(math.Vec3.new(sign*0.454,0.691,1.075))
+        ax_shaft(mut s,"H$id feeler $j",AX_INK,brow,bend,0.043,0.028)
+        ax_gem(mut s,"H$id sensor $j",AX_GOLD,bend,0.046,0.045,0.045)
+        ax_shaft(mut s,"H$id whisker $j",AX_BELLY,bend,end,0.029,0.013)
+        ax_gem(mut s,"H$id beacon $j",AX_LIGHT,end,0.041,0.043,0.061)
+    }
+}
+
+pub fn armor(mut s:Scene,count:u64,heads:u64) {
+    for i in 0..count {ax_segment(mut s,i,count)}
+    for i in 0..heads {ax_head(mut s,i)}
+}

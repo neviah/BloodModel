@@ -1,5 +1,35 @@
 # Creature rigs and continuous skin
 
+## Onyx
+
+![Onyx walking over ridges in the interactive playground](examples/onyx.png)
+
+[Download the offline playground](https://raw.githubusercontent.com/neviah/BloodModel/main/examples/onyx.html) · [Animated GLB](examples/onyx.glb) · [15-second demonstration](examples/onyx.mp4)
+
+Save the HTML file to your computer and open it in a WebGL 2 browser. No installation is required to play the demo.
+
+From a source checkout with the Blood compiler set up and Node.js 24, run these commands in the project folder.
+
+```powershell
+.\bloodmodel.cmd -Build -Test
+.\bloodmodel.cmd -BuildLive
+node tools/verify_swarm.mjs
+node tools/arena.mjs onyx 16 32
+```
+
+Open `generated/onyx.html` directly in a WebGL 2 browser. Everything is embedded, including the Blood WebAssembly runtime. The last two arguments select 2–32 segments and 1–64 legs with at most two sockets per segment. Omitting the last number fills every socket. For example, `node tools/arena.mjs scout 9 13` permanently leaves five sockets empty. A one-legged build is a stress test. The controller approximates balance and does not model tipping.
+
+1. Drag to orbit, scroll to zoom and click the ground to steer. Patrol resumes the waypoint circuit. Ridges toggles between the height field and a plane.
+2. Shift-click near a foot to remove that leg. Watch adjacent feet widen and the body settle. Lose leg cycles through occupied sockets.
+3. Split body cuts the longest section. The front follows your commands and the other sections steer themselves. Regenerate calls them back and regrows missing limbs. Auto repair starts recovery after a delay.
+4. Three heads restarts the run. Select Strike to chase moving markers, then sever a head and regenerate. Hits count strikes against these markers. The markers move with the lead section and are practice targets, without enemy AI or combat collisions.
+
+Import `generated/onyx.glb` in a glTF animation viewer. March travels forward for five seconds. Break and Repair shows a three-headed variant losing a leg and head, separating and docking in six seconds. Triple Strike lasts four seconds. Each clip contains world motion sampled at 30 Hz on flat terrain. Animations drive rigid groups, so there is no skinned skeleton, live adaptation or seamless root-motion loop in the GLB. The intermediate `onyx-rest.glb` contains all three heads and every socket for the browser renderer. Use the animated file for playback. The playground batches geometry while the exported file retains many individually editable meshes.
+
+Edit [armor.blood](project/src/armor.blood) for shells, face, tail and limbs. [swarm.blood](live/src/swarm.blood) controls navigation, damage, docking and independent targets. [gait.blood](live/src/gait.blood) handles terrain, stance and two-link inverse kinematics. The [host adapter](live/arena_sim.mjs) advances both kernels at 120 Hz, supplies targets and maps the results to rigid transforms. The [renderer](live/arena_render.js) and [clip writer](tools/armor_clip.mjs) share that map. Keep rest pivots synchronized when changing dimensions. Tight bends can overlap neighboring legs. There is no general self-collision solver or pathfinding around solid obstacles.
+
+## Pip
+
 Try Pip, an original gliding hatchling. The [design](designs/creature.mjs) uses a [JSON recipe](designs/creature.json) and a blank 1000 × 1000 coordinate canvas. The blank canvas supplies no reference evidence.
 
 ```powershell

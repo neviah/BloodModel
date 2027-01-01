@@ -54,6 +54,23 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     let stem = args[2]
     let mode = if argc >= 4 { args[3] } else { "" }
     let mask_path = if argc >= 5 && args[4] != "-" { args[4] } else { "" }
+    if args[1]=="armor" {
+        let .Ok(count)=try std.json.decode<u64>(mode) else {return 2}
+        let .Ok(heads)=try std.json.decode<u64>(mask_path) else {return 2}
+        if count<2 || count>32 || (heads!=1 && heads!=3) {return 2}
+        let body=Scene {width:1000.0,height:1000.0,scale:0.01}
+        armor(mut body,count,heads)
+        if body.parts.is_empty() {return 2}
+        for p in body.parts {
+            if !p.valid() || lod_volume(p)<=0.0 {
+                std.sys.Stdio.eprintln("Invalid armor mesh: ${p.name}")
+                return 2
+            }
+        }
+        std.sys.Fs.write_atomic("$stem.glb",body.glb())?
+        std.sys.Stdio.write_out("$stem.glb   ${body.parts.len()} armor parts\n")?
+        return 0
+    }
     if mode == "benchmark" {
         let subject=image.decode(std.sys.Fs.read(args[1])?,image.Caps {max_pixels:24000000})?
         if !benchmark_view(pic,subject,stem)? {return 2}
