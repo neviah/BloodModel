@@ -1,5 +1,15 @@
 # BloodModel live viewer
 
+## Real-time illustration
+
+Package an existing trusted static or animated BloodModel export with `node tools/live.mjs generated/hero.glb`. Open the adjacent `hero.live.html` offline. With a new recipe, use [the illustrated character workflow](FACIAL.md) to create the model and viewer in one step.
+
+Select **Portrait**, orbit the model, and toggle **Ink contours** while paused. Adjust **Line width** between 0.3 and 2.5 pixels. Disable **Cel shading** to inspect the same mesh under PBR lighting. Motion requires a rig. Eye reflections require compatible eye layers.
+
+[Blood](live/src/toon.blood) generates tone ramps, stroke widths for each pair of materials and a taper curve. [WebGL 2](live/render.mjs) draws visible part IDs after skinning, then applies the curves at the boundaries. The viewer recalculates outlines for the current camera. Other GLB viewers use their own rendering.
+
+For a source rebuild run `.\bloodmodel.cmd -BuildLive` with the WASM toolchain installed. The packager prefers `bin/bloodlive.wasm` over the bundled runtime. Repackage existing HTML after rebuilding.
+
 ![The live viewer with a character on the left and playback, wind and light controls on the right](examples/lumi-studio-live.png)
 
 ## Open the demo
@@ -22,7 +32,7 @@ Use an updated native BloodModel executable, Node.js 24, a model recipe and a [r
 bash bloodmodel.sh --live --rig designs/lumi.rig.json references/lumi.png designs/lumi-studio.json
 ```
 
-The Windows example writes `generated/lumi-motion.glb`, `generated/lumi-motion.png` and `generated/lumi-motion.live.html`. For an already generated live-compatible file use `node tools/live.mjs generated/lumi-motion.glb`. Re-export older rigs first. The packager accepts BloodModel's own packed, single-skin GLBs. Use trusted local models. The HTML includes the model's geometry and any embedded reference textures. Keep it private unless you have permission to share those assets.
+The Windows example writes `generated/lumi-motion.glb`, `generated/lumi-motion.png` and `generated/lumi-motion.live.html`. The packager accepts flat static BloodModel exports and BloodModel single-skin GLBs with live metadata. Re-export older rigs first. The HTML includes the model's geometry and any embedded reference textures. Keep it private unless you have permission to share those assets.
 
 ## Design for live playback
 

@@ -1,0 +1,41 @@
+namespace bloodmodel
+
+test "hair roles distinguish named locks from ornaments and costume parts" {
+    assert hair_role("Ocean.FRingE_L")==2 && hair_role("Swept bang 4")==2
+    assert hair_role("hair-cap")==1 && hair_role("Temple 2")==4
+    assert hair_role("Rear tress 5")==3 && hair_role("Side tail")==4
+    assert hair_role("Hair clip")==0 && hair_role("Temple rivet")==0
+    assert hair_role("Collar crown")==0 && hair_role("Brow hairs")==0
+    assert hair_role("Fringe glint 2")==0 && hair_role("Scarf tail")==0
+}
+
+test "hair sections track head scale, tint, root and tip without changing rig indices" {
+    for scale in [0.001f32,0.015f32] {
+        let s=Scene {width:606.0,height:817.0,scale}
+        s.oval("Head",0xffccbb,183.0,251.0,9.0,83.0,102.0,66.0)
+        s.oval("Hair cap",0x632011,183.0,235.0,4.0,97.0,108.0,78.0)
+        let rows:Vec<Row> = []
+        for i in 0..17 {
+            let t=i.to_f32()/16.0
+            rows.push(row(178.0+12.0*t,150.0+89.0*t,69.0,12.0,7.0))
+        }
+        s.loft("Russet_BANG.R",0x772322,rows)
+        s.loft("Hair band",0xffbb33,rows)
+        let root=s.parts[2].points[0]
+        let old=s.parts[2].points[640]
+        let count=s.parts[2].indices.len()
+        adapt_hair(mut s)
+        assert s.parts.len()==4 && s.parts[1].valid() && s.parts[2].valid()
+        assert s.parts[2].indices.len()==count && s.parts[2].points.len()==682
+        assert s.parts[2].points[0].sub(root).length_sq()==0.0
+        assert s.parts[2].points[640].x<old.x-scale*6.0
+        assert s.parts[3].colors.is_empty() && s.parts[3].points[640].x==old.x
+        let peak=0.0f32
+        for color in s.parts[2].colors {
+            assert color.x>color.y
+            peak=std.num.max(peak,color.y)
+        }
+        assert peak>58.0
+        assert s.parts[1].colors.len()==s.parts[1].points.len()
+    }
+}

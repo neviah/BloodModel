@@ -1,0 +1,144 @@
+namespace bloodmodel
+
+priv fn pilot_portrait(s:Scene) -> bool {
+    s.width==748.0 && s.height==2000.0 && s.parts.len()>=68 &&
+    s.parts[0].name=="Face" && s.parts[0].points.len()==6146 &&
+    s.parts[49].name=="Crown" && s.parts[50].name=="Fringe" && s.parts[67].name=="Parting 2"
+}
+
+priv fn portrait_head(label:str) -> bool {
+    let n=std.text.ascii_lower_str(label).replace("_"," ").replace("-"," ")
+    n=="face" || n=="head" || n=="skull and jaw" || n=="skull" ||
+    n=="cranium" || n=="face skin" || n=="head shell" || n=="head base"
+}
+
+// Material roles for the general portrait pass. Match words rather than
+// prefixes so a hairpin, a padlock or a temple rivet is never a lock.
+priv fn hair_role(name:str) -> u8 {
+    let words=std.text.ascii_lower_str(name).replace("_"," ").replace("-"," ").replace("."," ").split(" ")
+    let hair=false
+    let crown=false
+    let rear=false
+    let side=false
+    let lock=false
+    let tail=false
+    for w in words {
+        if w=="rivet" || w=="band" || w=="pin" || w=="clip" || w=="tie" || w=="bow" ||
+            w=="ribbon" || w=="ornament" || w=="jewel" || w=="chain" || w=="bead" ||
+            w=="glint" || w=="shine" || w=="highlight" || w=="wisp" || w=="brow" ||
+            w=="brows" || w=="collar" || w=="flute" || w=="strands" || w=="mount" {return 0}
+        if w=="hair" || w=="haircap" {hair=true}
+        if w=="crown" || w=="cap" || w=="haircap" {crown=true}
+        if w=="rear" || w=="back" || w=="under" || w=="underlock" {rear=true}
+        if w=="side" {side=true}
+        if w=="layer" || w=="tail" {tail=true}
+        if w=="fringe" || w=="bang" || w=="bangs" || w=="tress" || w=="tresses" ||
+            w=="locks" || w=="lock" || w=="underlock" || w=="ponytail" || w=="pigtail" ||
+            w=="braid" || w=="forelock" || w=="curl" || w=="ringlet" {lock=true}
+        if w=="sidelock" || w=="temple" {
+            side=true
+            lock=true
+        }
+    }
+    if crown && (hair || std.text.eq_ignore_ascii_case(name,"Crown")) {return 1}
+    if side && (tail || lock || hair) {return 4}
+    if rear && (lock || hair) {return 3}
+    if lock || hair {return 2}
+    0
+}
+
+// Use the actual head extent for one continuous reflection across separate
+// locks. Bending and tapering are local to each ring. Preserve the skeleton,
+// pole vertices and every index so manual bindings remain attached.
+priv fn hair_sections(mut p:Part,w:u64,role:u8,mid:math.Vec3,span:f32,top:f32) {
+    let rows=(p.points.len()-2)/w
+    let begin=weave_mid(p,w,0)
+    let end=weave_mid(p,w,rows-1)
+    if begin.y<mid.y-span*0.28 || begin.y>top+span*0.35 ||
+        (begin.x-mid.x).abs()>span*0.92 || (begin.z-mid.z).abs()>span*1.1 {return}
+    let drop=begin.y-end.y
+    if drop<span*0.07 {return}
+    let fresh=p.colors.is_empty()
+    let base=weave_tint(p.color)
+    let shine=math.Vec3.new(232.0,241.0,255.0)
+    let cap=role==1
+    let seed=(begin.x-mid.x)*33.0/span
+    let width=0.0f32
+    for r in 0..rows {
+        let c=weave_mid(p,w,r)
+        width=std.num.max(width,p.points[r*w].sub(c).length())
+    }
+    // Spare buns, broad back sheets and pre-tapered points.
+    let blunt=smooth_unit((p.points[(rows-1)*w].sub(end).length()/std.num.max(width,0.0000001)-0.04)*2.5)
+    let sculpt=!cap && width<drop*0.56 && width<span*0.29
+    for r in 0..rows {
+        let c=weave_mid(p,w,r)
+        let t=(begin.y-c.y)/drop
+        let taper=if sculpt {1.0-(0.12+0.64*blunt)*smooth_unit((t-0.62)/0.38)} else {1.0f32}
+        for k in 0..w {
+            let i=r*w+k
+            let v=p.points[i]
+            let x=(v.x-mid.x)/span
+            let h=(top-v.y)/span
+            let angle=std.f32.TAU*k.to_f32()/w.to_f32()
+            let strand=std.f32.sin(angle*(if cap {12.0f32} else {3.0f32})+seed+t*1.4)
+            let root=smooth_unit(h*14.0)
+            let tip=1.0-smooth_unit((h-0.27)*8.0)
+            // Part the crown into two swept arcs, tapering the groove at
+            // both ends. Existing root and cap seams stay welded.
+            let groove=if cap {
+                let d=(x.abs()-0.51*std.num.max(0.0,h).sqrt()).abs()
+                root*tip*smooth_unit((0.053-d)*22.0)*smooth_unit((v.z-mid.z)/span*6.0)
+            } else {0.0f32}
+            if r>0 && (sculpt || cap) {
+                let flute=if sculpt {0.022*strand*smooth_unit(t*4.0)*(1.0-smooth_unit((t-0.8)*5.0))} else {0.0f32}
+                p.points[i]=c.add(v.sub(c).scale(taper*(1.0+flute-0.021*groove)))
+            }
+            let band=if role==3 {0.64f32} else {0.33f32}
+            let d=(h-band+x*x*0.29+strand*0.016).abs()
+            let light=smooth_unit((0.065-d)*23.0)
+            let pigment=if fresh {base} else {p.colors[i]}
+            let blend=light*(if role==3 {0.10f32} else {0.18f32})
+            let shade=1.0-0.42*groove-0.032*(1.0-strand)
+            let color=pigment.scale(shade*(1.0-blend)).add(shine.scale(blend))
+            if fresh {p.colors.push(color)} else {p.colors[i]=color}
+        }
+    }
+    if fresh {
+        p.colors.push(base)
+        p.colors.push(base)
+    }
+}
+
+priv fn adapt_hair(mut s:Scene) {
+    let lo=math.Vec3.splat(1.0e20)
+    let hi=lo.neg()
+    let heads=0u64
+    for p in s.parts {
+        if portrait_head(p.name) {
+            heads+=1
+            for v in p.points {
+                lo=lo.min(v)
+                hi=hi.max(v)
+            }
+        }
+    }
+    let span=hi.x-lo.x
+    if heads!=1 || span<0.000001 {return}
+    let mid=lo.add(hi).scale(0.5)
+    let top=hi.y
+    for p in s.parts {
+        if hair_role(p.name)!=1 {continue}
+        for v in p.points {if v.y<hi.y+span*0.44 {top=std.num.max(top,v.y)}}
+    }
+    for i in 0..s.parts.len() {
+        let p=s.parts[i]
+        let role=hair_role(p.name)
+        if role==0 || !p.uv.is_empty() || !p.baked_normals.is_empty() || p.metal>0.25 {continue}
+        let w=weave_width(p)
+        if w==0 || (!p.colors.is_empty() && p.colors.len()!=p.points.len()) {continue}
+        let candidate=p.clone()
+        hair_sections(mut candidate,w,role,mid,span,top)
+        if candidate.valid() {s.parts[i]=move candidate}
+    }
+}

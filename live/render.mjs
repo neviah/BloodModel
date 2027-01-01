@@ -12,10 +12,12 @@ layout(location=7) in vec4 tangent;
 layout(location=8) in vec3 tile;
 layout(location=9) in vec3 clothPosition;
 layout(location=10) in vec3 clothNormal;
+layout(location=11) in vec3 stroke;
+flat out vec2 region;
+out float along;
 uniform bool dense;
 out vec4 T;
 out vec3 detail;
-uniform vec2 contour;
 uniform highp sampler2D skin;
 uniform vec3 right,up,view,center,scale;
 out vec3 N,color;
@@ -37,11 +39,8 @@ void main(){
   N=cloth?normalize(clothNormal):normalize(transpose(inverse(mat3(m)))*normal);
   T=vec4(mat3(m)*tangent.xyz,tangent.w);
   detail=tile;
-  if(contour.x>0.){
-    vec2 screen=vec2(dot(right,N),dot(up,N));
-    gl_Position.xy+=contour*screen/max(length(screen),.001);
-    gl_Position.z+=.001;
-  }
+  region=stroke.xy;
+  along=stroke.z;
   color=paint;st=uv;mat=surface;
 }`;
 const fragment=`#version 300 es
@@ -53,16 +52,48 @@ in vec4 T;
 in vec3 detail;
 uniform highp sampler2DArray maps;
 uniform sampler2D ramp;
-uniform bool toon,outline;
+uniform bool toon,maskPass;
+uniform highp sampler2D visible;
+uniform float pen;
+flat in vec2 region;
+in float along;
 uniform vec3 light,view;
 uniform sampler2D eyeA,eyeB,atlas;
 uniform bool reflective;
 out vec4 pixel;
+// Visible part IDs avoid ink on triangle edges, hidden volumes and
+// normal-map detail. Blend fractional stroke widths in device pixels.
+float coverage(ivec2 p,ivec2 size,int group,int id,float width,float distancePx){
+  vec3 hit=texelFetch(visible,clamp(p,ivec2(0),size-1),0).rgb;
+  ivec3 code=ivec3(hit*255.+.5);
+  int other=code.y+256*code.z;
+  if(id==other || (code.x==group && other>id))return 0.;
+  float weight=texelFetch(ramp,ivec2(group*16+code.x,0),0).a;
+  return clamp(weight*width+1.-distancePx,0.,1.);
+}
+vec3 illustrate(vec3 c){
+  int group=int(region.x+.5),id=int(region.y+.5);
+  if(pen<=0. || group==7 || group==10)return c;
+  float width=pen;
+  if(group==4)width*=texture(ramp,vec2(clamp(along,0.,1.),.5)).a;
+  ivec2 p=ivec2(gl_FragCoord.xy),size=textureSize(visible,0);
+  float a=0.;
+  for(int r=1;r<=5;r++){
+    float d=float(r);
+    if(d>=width+1.||a>=1.)break;
+    for(int i=0;i<4;i++){
+      ivec2 v=ivec2(i==0?1:i==2?-1:0,i==1?1:i==3?-1:0);
+      a=max(a,coverage(p+v*r,size,group,id,width,d));
+      if(1.4142*d<width+1.)a=max(a,coverage(p+(v+ivec2(-v.y,v.x))*r,size,group,id,width,1.4142*d));
+    }
+  }
+  vec3 ink=group==1||group==3||group==11?vec3(.41,.24,.24):vec3(.052,.064,.146);
+  return mix(c,ink,a);
+}
 void main(){
   if(reflective && mat.x < -1.5) discard;
-  if(outline){
-    if(mat.w>2.5 || mat.x>.5) discard;
-    pixel=vec4(.076,.092,.16,1.);return;
+  if(maskPass){
+    pixel=vec4(region.x,mod(region.y,256.),floor(region.y/256.),255.)/255.;return;
   }
   if(reflective && mat.x>0.5){
     vec3 iris=mat.x<1.5?texture(eyeA,st).rgb:texture(eyeB,st).rgb;
@@ -112,29 +143,24 @@ void main(){
     pixel=vec4(pow(clamp(film,0.,1.),vec3(1./2.2)),1.);
     return;
   }
-  float soft=smoothstep(-.12,.18,key);
-  vec3 gain=mix(vec3(.74,.75,.82),vec3(.975,.972,.98),soft)+.10*key;
-  if(toon){
-    float shadow=key;
-    if(mat.w==1.){
-      // Move the cheek terminator and the lip of the brow shadow with the key.
-      shadow-=.19*smoothstep(.24,.68,n.y)*max(0.,light.y);
-      shadow+=.12*(1.-abs(n.y));
-    }
-    gain=texture(ramp,vec2(.5+.5*shadow,(min(mat.w,2.)+.5)/3.)).rgb;
+  float shadow=key;
+  if(mat.w==1.){
+    shadow-=.19*smoothstep(.24,.68,n.y)*max(0.,light.y);
+    shadow+=.12*(1.-abs(n.y));
   }
+  vec3 gain=texture(ramp,vec2(.5+.5*shadow,(min(mat.w,2.)+.5)/3.)).rgb;
   float edge=pow(1.-facing,3.);
   float shine=pow(max(0.,dot(n,normalize(light+view))),mix(95.,8.,rough));
   float gloss=(1.-rough)*(1.-rough)*(.66+.33*mat.z);
-  vec3 c=base*gain+vec3(.93,.97,1.)*(.04*edge+gloss*shine);
-  if(toon && mat.w==2.){
+  vec3 c=base*gain;
+  if(mat.w==0.) c+=vec3(.93,.97,1.)*(.04*edge+gloss*shine);
+  if(mat.w==3.) c=base;
+  if(mat.w==2.){
     vec3 h=normalize(view+light);
     float band=texture(ramp,vec2(clamp(.53+.68*(n.y+.13*dot(n,h)-.22*h.y),0.,1.),.84)).a;
-    c+=mix(base,vec3(.85,1.,1.),.72)*(.46*band*smoothstep(0.,.67,dot(n,h)));
+    c+=mix(base,vec3(.85,1.,1.),.72)*(.095*band*smoothstep(0.,.67,dot(n,h)));
   }
-  c+=.11*edge*smoothstep(.05,.82,n.y);
-  c=mix(c,vec3(.07,.10,.18),.48*(1.-smoothstep(.0,.14,facing)));
-  pixel=vec4(c,1.);
+  pixel=vec4(illustrate(c),1.);
 }`;
 const gamma=c=>c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055;
 function irisFrame(mesh){
@@ -158,6 +184,54 @@ function irisFrame(mesh){
   const coord=i=>[.5+.5*horizontal(i)/rx,.5+.5*(pos[i+1]-mid[1])/ry];
   return {basis:[u,v,w],mid,coord,joint:mesh.joints[0],radius:ry};
 }
+// These indices match ink_width in live/src/toon.blood.
+function inkGroup(name){
+  name=name.replace(/[._-]/g,' ');
+  if(/^(face|head|skull|cranium|cheek|skin|nose)\b/i.test(name))return 1;
+  if(/^(?:ear|pinna)(?: (?:[LR]|left|right|\d+))?$|^(?:left|right|[LR]) ear$/i.test(name))return 3;
+  if(/\b(?:hair pin|hair clip|hair ribbon|hair tie|temple rivet|ear shell)\b/i.test(name))return 8;
+  if(/^(neck|throat)(?: [LR0-9]+)?$/i.test(name))return 11;
+  if(/glint|glimmer|wisp|parting|hair flute|highlight|ear fold|helix|tragus|concha|ear insert|ear recess/i.test(name))return 7;
+  if(/sclera|iris|eyelid|eye |lash|lip\b|brow|lid\b|mouth|pupil|smile|tongue|sapphire|azure|glint|catchlight|spark|amber|lower light|honey light/i.test(name))return 10;
+  if(/^(crown|hair cap|scalp)\b/i.test(name))return 2;
+  if(/fringe|bang|forelock/i.test(name))return 4;
+  if(/temple|side tail|side layer|sidelock|side lock/i.test(name))return 5;
+  if(/hair|\blocks?\b|underlock|tress|strand|braid|ponytail|flyaway|ringlet|curl|pigtail/i.test(name))return 6;
+  if(/^(arm|forearm|hand|digit|finger|thumb|leg|calf|thigh|foot|midriff)\b/i.test(name))return 9;
+  return 8;
+}
+function inkBounds(mesh){
+  const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+  for(let i=0;i<mesh.pos.length;i++){
+    const j=i%3;
+    lo[j]=Math.min(lo[j],mesh.pos[i]);hi[j]=Math.max(hi[j],mesh.pos[i]);
+  }
+  return {lo,hi,mid:lo.map((x,i)=>(x+hi[i])*.5),joint:mesh.joints[0]};
+}
+// One screen-size visibility attachment per GL context, shared by all LODs.
+const inkBuffers=new WeakMap();
+function inkBuffer(gl,width,height){
+  let state=inkBuffers.get(gl);
+  if(!state){
+    state={fbo:gl.createFramebuffer(),depth:gl.createRenderbuffer(),tex:gl.createTexture()};
+    inkBuffers.set(gl,state);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,state.fbo);
+  if(width!==state.width||height!==state.height){
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D,state.tex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,width,height,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,state.tex,0);
+    gl.bindRenderbuffer(gl.RENDERBUFFER,state.depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,width,height);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,state.depth);
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('Cannot allocate ink visibility buffer');
+    state.width=width;state.height=height;
+  }
+  return state.tex;
+}
 export async function renderer(canvas,model){
   const gl=canvas.getContext('webgl2',{antialias:true,alpha:true,preserveDrawingBuffer:false});
   if(!gl) throw Error('This viewer needs WebGL 2. Enable hardware acceleration or try another browser.');
@@ -173,7 +247,7 @@ export async function renderer(canvas,model){
   const vao=gl.createVertexArray(),textures=[];
   gl.bindVertexArray(vao);
   const uniform=name=>gl.getUniformLocation(program,name);
-  const uniforms=Object.fromEntries(['right','up','view','center','scale','light','reflective','toon','outline','contour','dense'].map(k=>[k,uniform(k)]));
+  const uniforms=Object.fromEntries(['right','up','view','center','scale','light','reflective','toon','maskPass','visible','pen','dense'].map(k=>[k,uniform(k)]));
   ['skin','eyeA','eyeB','atlas','ramp'].forEach((name,i)=>{
     gl.uniform1i(uniform(name),i);
     gl.activeTexture(gl.TEXTURE0+i);
@@ -225,21 +299,26 @@ export async function renderer(canvas,model){
     return {...irisFrame(m),rgb};
   });
   const sum=f=>meshes.reduce((s,m)=>s+f(m),0);
-  const stride=30,vertices=new Float32Array(sum(m=>m.pos.length/3)*stride);
+  const headMesh=meshes.find(m=>/^(face|head|skull and jaw|skull|face shell|face skin|head shell|head base|cranium)$/i.test(m.name.replace(/[._-]/g,' ')));
+  const head=headMesh&&inkBounds(headMesh);
+  let headTop=head?.hi[1]??0;
+  const stride=33,vertices=new Float32Array(sum(m=>m.pos.length/3)*stride);
   const indices=new Uint32Array(sum(m=>m.indices.length));
   let count=0,offset=0,upper=0;
   let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
-  for(const m of meshes){
+  for(const [meshId,m] of meshes.entries()){
     const id=eyes.indexOf(m);
     const aux=/^(Eye pupil|Eye glint|Amber iris|Honey light)( [0-9]+)?$/.test(m.name);
     const type=id>=0?id+1:aux&&eyes.length===2?-2:m.uv?-1:0;
     const base=m.pbr.baseColorFactor??[1,1,1,1];
-    const kind=/^(Head$|Cheek|Skin|Nose)/.test(m.name)?1:/hair|fringe|lock|side tail|side layer/i.test(m.name)?2:
-      /^(Eye |Lash|Smile|Lip |Brow|Amber|Honey|Mouth|Tongue inner)/.test(m.name)?3:0;
+    const group=inkGroup(m.name);
+    const kind=[1,3,11].includes(group)?1:[2,4,5,6].includes(group)?2:[7,10].includes(group)?3:0;
+    const lock=group===4?inkBounds(m):null;
     const start=count;
     for(let j=0;j<m.pos.length/3;j++,count++){
       const k=count*stride;
       upper=Math.max(upper,m.pos[j*3+1]);
+      if(group>=2&&group<=6)headTop=Math.max(headTop,m.pos[j*3+1]);
       minX=Math.min(minX,m.pos[j*3]);maxX=Math.max(maxX,m.pos[j*3]);
       minZ=Math.min(minZ,m.pos[j*3+2]);maxZ=Math.max(maxZ,m.pos[j*3+2]);
       for(let i=0;i<3;i++){
@@ -251,12 +330,14 @@ export async function renderer(canvas,model){
       }
       if(id>=0) vertices.set(frames[id].coord(j*3),k+17);
       else if(m.uv){vertices[k+17]=m.uv[2*j];vertices[k+18]=m.uv[2*j+1]}
-      vertices[k+19]=type;vertices[k+20]=m.pbr.roughnessFactor;vertices[k+21]=m.pbr.metallicFactor;vertices[k+22]=kind;
+      vertices[k+19]=type;vertices[k+20]=m.pbr.roughnessFactor??1;vertices[k+21]=m.pbr.metallicFactor??1;vertices[k+22]=kind;
       if(m.detail){
         vertices.set(m.tangent.subarray(4*j,4*j+4),k+23);
         vertices.set(m.detail.subarray(2*j,2*j+2),k+27);
       }
       vertices[k+29]=m.layer;
+      vertices[k+30]=group;vertices[k+31]=meshId%65535+1;
+      vertices[k+32]=lock?(lock.hi[1]-m.pos[j*3+1])/Math.max(lock.hi[1]-lock.lo[1],1e-8):1;
     }
     for(const j of m.indices) indices[offset++]=start+j;
   }
@@ -267,6 +348,7 @@ export async function renderer(canvas,model){
   for(const [i,size] of [3,3,4,4,3,2,4,4,3].entries()){
     gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,size,gl.FLOAT,false,stride*4,cursor*4);cursor+=size;
   }
+  gl.enableVertexAttribArray(11);gl.vertexAttribPointer(11,3,gl.FLOAT,false,stride*4,30*4);
   const fabric=model.fabric;
   let motion,stream;
   if(fabric){
@@ -308,7 +390,15 @@ export async function renderer(canvas,model){
     const center=[cx,upper*.51,cz];
     const aspect=width/height;
     let span=Math.max(upper*1.18,2.22*radius/aspect,2.14*radius*Math.abs(p));
-    if(face&&frames.length){
+    if(camera.portrait&&head){
+      const pivot=point(model.skin[head.joint],head.mid);
+      const size=head.hi.map((x,i)=>x-head.lo[i]);
+      for(let j=0;j<3;j++)center[j]=pivot[j];
+      // Include raised ears and hair without zooming out for a raised hand.
+      const rise=Math.min(headTop-head.hi[1],size[1]*.65);
+      center[1]+=rise*.5;
+      span=Math.max(1.20*(size[1]+rise),1.40*Math.max(size[0],size[2])/aspect,1e-6);
+    }else if(face&&frames.length){
       const eyes=frames.map(f=>point(model.skin[f.joint],f.mid));
       for(let j=0;j<3;j++) center[j]=eyes.reduce((a,b)=>a+b[j],0)/eyes.length;
       const across=eyes.length<2?0:Math.hypot(...eyes[0].map((x,i)=>x-eyes[1][i]));
@@ -325,21 +415,28 @@ export async function renderer(canvas,model){
       gl.activeTexture(gl.TEXTURE1+i);
       gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,model.size,model.size,gl.RGBA,gl.UNSIGNED_BYTE,data);
     }
-    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     gl.uniform1i(uniforms.toon,+model.options.toon);
-    if(model.options.toon){
-      const px=1.28*dpr*Math.min(1.5,Math.sqrt(zoom));
-      gl.uniform1i(uniforms.outline,1);
-      gl.uniform2f(uniforms.contour,2*px/width,2*px/height);
-      gl.cullFace(gl.FRONT);
+    // The atlas is a complete texture and cannot alias the mask attachment.
+    gl.uniform1i(uniforms.visible,3);
+    const ink=model.options.toon&&model.options.ink!==false&&model.ramps?.[131]===255;
+    const pen=ink?Math.min(5,(model.options.weight??1.35)*dpr*Math.min(1.2,Math.sqrt(zoom))):0;
+    gl.uniform1f(uniforms.pen,pen);
+    if(pen>0){
+      const tex=inkBuffer(gl,width,height);
+      gl.disable(gl.DITHER);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      gl.uniform1i(uniforms.maskPass,1);
       gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0);
-      gl.cullFace(gl.BACK);
+      gl.enable(gl.DITHER);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.activeTexture(gl.TEXTURE6);gl.bindTexture(gl.TEXTURE_2D,tex);
+      gl.uniform1i(uniforms.visible,6);
     }
-    gl.uniform1i(uniforms.outline,0);
-    gl.uniform2f(uniforms.contour,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.uniform1i(uniforms.maskPass,0);
     gl.drawElements(gl.TRIANGLES,indices.length,gl.UNSIGNED_INT,0);
     camera.projection={right,up,center,width,height,px:height*zoom/span};
     return .5+upper*.51*v*zoom/span;
   }
-  return {camera,draw,triangles:indices.length/3,eyeCount:frames.length};
+  return {camera,draw,triangles:indices.length/3,eyeCount:frames.length,portrait:!!head};
 }

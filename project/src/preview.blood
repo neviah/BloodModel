@@ -32,15 +32,19 @@ priv fn Sheet.paint(mut sheet: Sheet, i: u64, tint: u32, gain: f32) {
 // Only the winning fragment's tag survives. Painted glints and part lines
 // stay free of outlines even where they pass through a bright band.
 priv fn ink_tag(name:str,index:u64) -> u8 {
-    if name=="Face" || name=="Skull and jaw" || name=="Head" {return 1}
+    if portrait_head(name) {return 1}
     if name=="Crown" {return 2}
     if name=="Neck" {return 3}
-    if name=="Ear" || name=="Ear 2" {return 4}
+    if ear_shell_label(name) {return 4}
     if name.starts_with("Temple") || name.starts_with("Thin sidelock") {return 5}
     if name.starts_with("Back lock") || name=="Rear hair" || name.starts_with("Outer strand") || name.starts_with("Loose end") {return 6}
     if name.starts_with("Blue underlock") {return 7}
     if name.starts_with("Parting") || name.starts_with("Silk glimmer") || name.starts_with("Hair flute") {return 8}
-    if name.starts_with("Fringe") || name.starts_with("Swept bang") {return (10+index%246).to_u8()}
+    let role=hair_role(name)
+    if role==1 {return 2}
+    if role==2 {return (10+index%246).to_u8()}
+    if role==3 {return 6}
+    if role==4 {return 5}
     0
 }
 
@@ -292,7 +296,7 @@ priv fn portrait_sheet(s:Scene,pic:image.Image,stem:str,clay:bool)
     let lo=math.Vec3.splat(1.0e20)
     let hi=lo.neg()
     for p in s.parts {
-        if p.name!="Face" && p.name!="Skull and jaw" && p.name!="Head" {continue}
+        if !portrait_head(p.name) {continue}
         for v in p.points {lo=lo.min(v);hi=hi.max(v)}
     }
     let height=hi.y-lo.y

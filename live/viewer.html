@@ -17,7 +17,10 @@ button:hover,select:hover{background:#34425b}button:disabled,input:disabled{opac
 output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font-size:13px}footer{margin-top:auto;font-size:10px;letter-spacing:1px}
 .stamp,.assist{position:absolute;pointer-events:none;left:24px;font-size:13px;letter-spacing:.2px}.stamp{top:20px;font-weight:600;background:#ffffffbd;border:1px solid #cdd8e5;padding:6px 12px;border-radius:20px}
 .stamp:before{content:"";display:inline-block;margin-right:8px;background:#138479;width:8px;height:8px;border-radius:50%}.assist{bottom:18px;color:#425574;background:#f0f4fbd9;border-radius:7px;padding:5px 9px}
-@media(min-width:761px) and (max-height:790px){aside{gap:14px;padding-top:18px}section{gap:10px;padding-top:14px}}
+@media(min-width:761px){aside{height:100dvh;overflow-y:auto}}
+@media(min-width:761px) and (max-height:880px){aside{gap:10px;padding-top:16px}section{gap:7px;padding-top:10px}}
+[hidden]{display:none!important}
+#body,#portrait,#face{padding:9px 4px;font-size:13px}
 #message{display:none;position:absolute;inset:24% 8% auto;background:white;color:#8d3344;padding:20px;border-radius:12px;overflow-wrap:anywhere}
 @media(max-width:760px){body{display:block}main{height:60dvh;min-height:300px}aside{gap:16px;padding:17px 22px}section{padding-top:14px;gap:10px}.assist{display:none}.stamp{top:10px;left:10px;font-size:11px}}
 </style></head>
@@ -28,14 +31,14 @@ output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font
 </main>
 <aside>
 <header>BloodModel <span>STUDIO</span></header>
-<section>
+<section id="animationPanel">
  <h2>Animation</h2>
  <select id="clips" aria-label="Animation clip"></select>
  <div class="buttons"><button id="play">Pause</button><button id="restart">Restart</button></div>
  <label><span class="between">Speed <output id="rate"></output></span><input id="speed" type="range" min=".25" max="1.75" step=".05" value="1"></label>
  <label id="terrainRow" hidden><span class="between">Trail deformation <output id="bankValue"></output></span><input id="bank" type="range" min="-5" max="5" step=".1" value="0"></label>
 </section>
-<section>
+<section id="physicsPanel">
  <label class="between"><b>Live hair &amp; cloth</b><input id="live" type="checkbox" checked></label>
  <label><span class="between">Crosswind <output id="air"></output></span><input id="wind" type="range" min="-10" max="10" step=".1" value="1.6"></label>
  <label><span class="between">Stiffness <output id="tension"></output></span><input id="stiffness" type="range" min=".35" max="2" step=".05" value="1"></label>
@@ -44,8 +47,11 @@ output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font
 </section>
 <section>
  <select id="quality" aria-label="Geometry level"><option value="-1">Auto distance</option><option value="0">Full</option><option value="1">Game</option><option value="2">Distance</option></select>
- <label class="between"><b>Toon shading &amp; ink</b><input id="toon" type="checkbox" checked></label>
- <div class="buttons"><button id="body" aria-pressed="true">Full body</button><button id="face" aria-pressed="false">Eyes</button></div>
+ <h2>Illustration</h2>
+ <label class="between"><b>Cel shading</b><input id="toon" type="checkbox" checked></label>
+ <label class="between"><b>Ink contours</b><input id="ink" type="checkbox" checked></label>
+ <label><span class="between">Line width <output id="weightValue"></output></span><input id="weight" type="range" min=".3" max="2.5" step=".05" value="1.35"></label>
+ <div class="buttons"><button id="body" aria-pressed="true">Full body</button><button id="portrait" aria-pressed="false">Portrait</button><button id="face" aria-pressed="false">Eyes</button></div>
  <label class="between"><b>Eye reflections</b><input id="eyes" type="checkbox" checked></label>
  <label><span class="between">Light angle <output id="angle"></output></span><input id="light" type="range" min="-105" max="105" step="1" value="-30"></label>
 </section>
@@ -108,7 +114,20 @@ try {
   };
   $('toon').checked=o.toon;
   $('toon').disabled=!model.ramps;
-  $('toon').onchange=()=>{o.toon=$('toon').checked};
+  function setInk(){
+    o.toon=$('toon').checked;
+    $('ink').disabled=!o.toon||model.ramps?.[131]!==255;
+    o.ink=$('ink').checked&&!$('ink').disabled;
+    $('weight').disabled=!o.ink;
+  }
+  if(model.ramps?.[131]!==255)$('ink').checked=false;
+  $('ink').onchange=$('toon').onchange=setInk;
+  setInk();
+  $('portrait').disabled=!views[0].portrait;
+  if(model.meta.static){
+    $('animationPanel').hidden=$('physicsPanel').hidden=true;
+    document.querySelector('.assist').textContent='Drag to orbit · Scroll to zoom';
+  }
   $('eyes').onchange=()=>{o.eyes=$('eyes').checked};
   $('face').disabled=$('eyes').disabled=!eyeCount;
   if(!eyeCount) $('eyes').checked=o.eyes=false;
@@ -124,16 +143,18 @@ try {
   slider('wind','air',v=>(o.wind=v).toFixed(1));
   slider('stiffness','tension',v=>(o.stiffness=v).toFixed(2)+'×');
   slider('light','angle',v=>{camera.light=v*Math.PI/180;return v+'°'});
+  slider('weight','weightValue',v=>(o.weight=v).toFixed(2)+' px');
   if(model.ground&&model.meta.ground?.length){
     o.surface=sensedTrail(model);
     slider('bank','bankValue',v=>{o.bank=v*.01*model.meta.height;return v.toFixed(1)+'%'});
   }
-  function focus(face){
-    camera.face=face;camera.zoom=1;camera.pitch=0;camera.yaw=0;
-    $('body').setAttribute('aria-pressed',!face);$('face').setAttribute('aria-pressed',face);
-    $('shadow').hidden=face;
+  function focus(mode){
+    camera.face=mode!=='body';camera.portrait=mode==='portrait';
+    camera.zoom=1;camera.pitch=0;camera.yaw=0;
+    for(const id of ['body','portrait','face'])$(id).setAttribute('aria-pressed',id===mode);
+    $('shadow').hidden=camera.face;
   }
-  $('body').onclick=()=>focus(false);$('face').onclick=()=>focus(true);
+  for(const id of ['body','portrait','face'])$(id).onclick=()=>focus(id);
   $('stats').textContent=particles+' particles';
   let drag;
   canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY]};
@@ -159,7 +180,7 @@ try {
       $('shadow').style.top=(view.draw()*100)+'%';
       drawTrail($('trail'),model,view.camera);
       $('stats').textContent=view.triangles.toLocaleString()+' tris'+(o.dense?' · '+model.fabric.n+' cloth':'');
-      const label=[model.clip.name,o.live?'Live physics':'Baked motion',['Full','Game','Distance'][level],o.toon?'Toon':'PBR'].join('  ·  ');
+      const label=[model.meta.static?'Static':model.clip.name,model.meta.static?'':o.live?'Live physics':'Baked motion',['Full','Game','Distance'][level],o.ink?'Illustrated':o.toon?'Toon':'PBR'].filter(Boolean).join('  ·  ');
       if($('status').textContent!==label) $('status').textContent=label;
       requestAnimationFrame(tick);
     } catch(error){report(error)}

@@ -1,4 +1,4 @@
-// Package a trusted local BloodModel rigged GLB as a self-contained viewer.
+// Package a trusted local BloodModel GLB as a self-contained viewer.
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {extname} from 'node:path';
 import {parseModel} from '../live/core.mjs';
@@ -11,8 +11,9 @@ const read=file=>readFileSync(local(file),'utf8');
 const wasm=local('bin/bloodlive.wasm');
 const bytes=readFileSync(path);
 const g=JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12)));
-if(g.skins?.[0]?.extras?.bloodModel?.version!==1)
-  throw Error('Use a rigged GLB built by this version of BloodModel.');
+if(!g.skins?.length)parseModel(bytes);
+else if(g.skins[0].extras?.bloodModel?.version!==1)
+  throw Error('Use a static or rigged GLB built by this version of BloodModel.');
 let audio='';
 if(flag){
   if(flag!=='--voice'||!voice||!g.animations?.some(c=>c.name==='Dialogue'))

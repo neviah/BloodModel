@@ -72,7 +72,7 @@ if ($Refine -and $Measure) { throw '-Refine includes fitting. Use -Measure separ
 if ($Refine) { $Fit=$true }
 $advanced = $Side -or $Back -or $Texture -or $Refine
 if ($Studio -and (!$Image -or $Study -or $Pose)) { throw 'Use -Studio with a GLB export.' }
-if ($Live -and (!$Image -or !$Rig)) { throw 'Use -Live with an image, a separate-part design and -Rig.' }
+if ($Live -and (!$Image -or $Study -or $Pose)) { throw 'Use -Live with a model export.' }
 if ($Live -and !(Get-Command node -ErrorAction SilentlyContinue)) { throw 'Install Node.js 24 to package a live viewer.' }
 if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose -and !$BuildLive -and !$SetupLive -and !$BuildNative) {
     Write-Host 'Drop a PNG, JPEG or WebP on bloodmodel.cmd, or run'

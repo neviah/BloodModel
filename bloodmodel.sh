@@ -65,7 +65,7 @@ while [[ ${1:-} == --* ]]; do
     esac
     shift
 done
-if (( live || engines || detail )) && [[ -z "$rig" ]]; then echo 'Provide --rig FILE or --auto-rig' >&2; exit 2; fi
+if (( engines || detail )) && [[ -z "$rig" ]]; then echo 'Provide --rig FILE or --auto-rig' >&2; exit 2; fi
 extra=()
 if (( plan )); then
     if [[ $# != 1 || -n "$infer$rig" ]]; then echo 'Use --plan IMAGE' >&2; exit 2; fi

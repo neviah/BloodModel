@@ -1,4 +1,21 @@
-# Pilot facial study
+# Illustrated characters
+
+Build a character from an editable recipe with separate named meshes. The supplied Lumi example works offline after setup.
+
+```powershell
+.\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Facial -Rig designs\lumi.rig.json -Live -Name ink-lumi
+```
+
+Omit `-Rig designs\lumi.rig.json` for a static model. Inspect the three close-ups, then open the [live viewer](LIVE.md) to check depth while orbiting.
+
+## Preparing your own recipe
+
+- Use a single head named `Head`, `Face`, `Skull and jaw`, `Skull` or `Cranium`. Model facing positive Z with Y up. Separate the hair and ears from the skin.
+- [Hair fitting](project/src/adapt_hair.blood) measures head width and crest height. Use closed, evenly sampled rings running from roots to tips. Labels such as `Hair cap`, `Fringe 1`, `Side lock`, `Ponytail` and `Back lock` select the treatment. The pass adds color across the locks, shapes the parting and tapers suitable ends. Keep clips, bands and other ornaments separate.
+- [Ear fitting](project/src/adapt_ears.blood) expects two untextured, unpainted outer shells, such as `Ear.L` and `Ear.R`. Set their material to the subject's skin color. The fit uses the ear axis and each ear's dimensions. Optional existing `Concha L` and `Concha R` details provide internal strokes. Label headsets separately. Tall animal ears and implausible placements are skipped.
+- For eye and cheek diagnostics, use two `Eye white` parts, two `Eye pupil` parts and a `Smile`. Number duplicate labels. Check the warning array in the face report. A single merged mesh cannot supply these landmarks.
+
+## Pilot facial study
 
 Use a current source build and the local studio pilot recipe and reference. The private study files are separate from the Windows release.
 

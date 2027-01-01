@@ -1,7 +1,33 @@
 namespace bloodlive
 
-// One row per material class. RGB carries the diffuse ramp and alpha
-// the anisotropic hair band. Angles are evaluated per fragment by the GPU.
+// Directed boundary widths for the visible material on either side of
+// an edge. Only one side normally inks it. The shader resolves visibility
+// after skinning, so a buried lock cannot leave a line on the cheek.
+// 0 background, 1 skin, 2 cap, 3 ear, 4 fringe, 5 temple, 6 rear,
+// 7 decorative detail, 8 garment, 9 limb, 10 eye/mouth, 11 neck.
+priv fn ink_width(a:u64,b:u64) -> u8 {
+    if a==0 || a==7 || a==10 {return 0}
+    let hair=a==2 || (a>=4 && a<=6)
+    if b==0 {return if hair {255} else if a==1 || a==3 {171} else {215}}
+    if b==7 {return 0}
+    if a==4 {
+        if b==2 {return 0}
+        if b==4 || b==5 || b==6 {return 213}
+        return 249
+    }
+    if a==2 || a==5 || a==6 {
+        if b==2 || b==4 || b==5 || b==6 {return 0}
+        return 214
+    }
+    if a==1 && (b==11 || b==8) {return 164}
+    if a==3 && b==11 {return 147}
+    if a==8 && (b==9 || b==11) {return 184}
+    if a==8 && b==8 {return 117}
+    0
+}
+
+// Preserve the 256 x 3 ABI. RGB holds diffuse ramps. The three alpha
+// rows encode the 16 x 16 boundary table, lock taper, and hair glint.
 @export("bm_toon")
 pub fn toon(mut out: [u8]) -> u32 {
     if out.len() != 3072 { return 0 }
@@ -9,19 +35,20 @@ pub fn toon(mut out: [u8]) -> u32 {
         for k in 0..256 {
             let x = k.to_f32()/255.0
             let skin = row == 1
-            let threshold: f32 = if skin { 0.38 } else { 0.47 }
+            let threshold: f32 = if skin { 0.29 } else { 0.47 }
             let shade = smooth((x - threshold) * (if skin { 13.0 } else { 25.0 }))
             let deep = 1.0 - smooth((x-0.16)*10.0)
             let bright = 0.07 * smooth((x-0.83)*13.0)
             let dark = 1.0 - shade
-            let value = 0.98 - (if skin { 0.14 } else { 0.24 }) * dark - 0.09 * deep + bright
+            let value = if skin {1.02-0.085*dark-0.04*deep} else if row==2 {1.02-0.10*dark-0.055*deep} else {0.98-0.24*dark-0.09*deep+bright}
             let band = smooth((x-0.59)*25.0) * smooth((0.78-x)*28.0)
             let stripe = smooth((x-0.81)*50.0) * smooth((0.86-x)*50.0)
             let idx = row*1024 + 4*k
             out[idx] = std.num.min(255.0, 248.0*value + (if skin { 12.0 } else { 0.0 }) * dark).to_u8()
             out[idx+1] = std.num.min(255.0, 247.0*value - 5.0*dark).to_u8()
-            out[idx+2] = std.num.min(255.0, 250.0*value + 14.0*dark).to_u8()
-            out[idx+3] = (255.0*(0.57*band+0.31*stripe)).to_u8()
+            out[idx+2] = std.num.min(255.0, 250.0*value + (if skin {-9.0} else {14.0})*dark).to_u8()
+            let taper=smooth((x-0.24)*3.5)*(1.0-0.42*smooth((x-0.79)*4.9))
+            out[idx+3] = if row==0 {ink_width(k/16,k%16)} else if row==1 {(255.0*taper).to_u8()} else {(255.0*(0.57*band+0.31*stripe)).to_u8()}
         }
     }
     1

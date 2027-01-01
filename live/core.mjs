@@ -43,7 +43,23 @@ export function parseModel(bytes){
   const size=view.getUint32(12,true);
   const g=JSON.parse(new TextDecoder().decode(bytes.subarray(20,20+size)));
   const bin=size+28;
-  const skin=g.skins?.[0],meta=skin?.extras?.bloodModel;
+  // Static BloodModel exports are authored in world space. Supply one
+  // identity transform to the shared shader without editing the GLB.
+  const fixed=!g.skins?.length && g.asset?.generator==='BloodModel' && !g.animations?.length;
+  if(fixed && (g.nodes.length!==g.meshes.length || g.nodes.some((node,i)=>
+    node.mesh!==i||node.translation||node.rotation||node.scale||node.matrix||node.children||
+    g.meshes[i].primitives.length!==1))) throw Error('Expected a flat static BloodModel scene.');
+  const skin=fixed?{joints:[g.nodes.length]}:g.skins?.[0];
+  const meta=fixed?{static:true,version:1,kinds:[0],links:[],balls:[],wind:[0]}:skin?.extras?.bloodModel;
+  if(fixed){
+    g.nodes.push({name:'Static',translation:[0,0,0]});
+    let low=Infinity,high=-Infinity;
+    for(const m of g.meshes){
+      const a=g.accessors[m.primitives[0].attributes.POSITION];
+      low=Math.min(low,a.min[1]);high=Math.max(high,a.max[1]);
+    }
+    meta.height=Math.max(.001,high-low);
+  }
   if(!meta||meta.version!==1) throw Error('Rebuild this rigged GLB with a live-enabled BloodModel executable.');
   const arrays=g.accessors.map(a=>{
     const v=g.bufferViews[a.bufferView];
@@ -57,7 +73,7 @@ export function parseModel(bytes){
   const hasAtlas=g.materials.some(m=>m.pbrMetallicRoughness?.baseColorTexture);
   const atlas=hasAtlas?images[0]:undefined;
   const maps=images.slice(+hasAtlas);
-  const n=skin.joints.length,ib=arrays[skin.inverseBindMatrices];
+  const n=skin.joints.length,ib=fixed?Float32Array.of(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1):arrays[skin.inverseBindMatrices];
   const bones=skin.joints.map((id,i)=>({
     name:g.nodes[id].name,kind:meta.kinds[i],parent:-1,
     rest:Float32Array.of(...g.nodes[id].translation,0,0,0,1,1,1,1),
@@ -78,7 +94,11 @@ export function parseModel(bytes){
   const meshes=g.meshes.map(mesh=>{
     const prim=mesh.primitives[0],attr=k=>arrays[prim.attributes[k]];
     const material=g.materials[prim.material], relief=material.normalTexture;
-    return {name:mesh.name,pos:attr('POSITION'),normal:attr('NORMAL'),joints:attr('JOINTS_0'),weights:attr('WEIGHTS_0'),
+    const pos=attr('POSITION'),count=pos.length/3;
+    const joints=fixed?new Uint8Array(count*4):attr('JOINTS_0');
+    const weights=fixed?new Float32Array(count*4):attr('WEIGHTS_0');
+    if(fixed)for(let i=0;i<count;i++)weights[i*4]=1;
+    return {name:mesh.name,pos,normal:attr('NORMAL'),joints,weights,
       color:attr('COLOR_0'),uv:material.pbrMetallicRoughness.baseColorTexture?attr('TEXCOORD_0'):undefined,indices:arrays[prim.indices],
       tangent:attr('TANGENT'),detail:relief&&attr('TEXCOORD_'+(relief.texCoord??0)),layer:relief?relief.index-(+hasAtlas):-1,
       pbr:g.materials[prim.material].pbrMetallicRoughness};
@@ -164,7 +184,7 @@ export function createLive(bytes,moduleBytes){
     a[12*i+11]=b.inverse[12]/meta.height*3+b.inverse[13]/meta.height;
   }
   for(const [i,edge] of meta.links.entries()) a.set(edge,n*12+4*i);
-  const options={toon:extended,live:true,eyes:true,play:true,wind:1.6,stiffness:1,speed:1};
+  const options={toon:extended,live:!meta.static,eyes:true,play:!meta.static,wind:1.6,stiffness:1,speed:1};
   let clip=clips[0],time=0,clock=0,accumulator=0,fade=0,burst=0,wasLive=true;
   function pose(){
     for(const b of bones) b.pose.set(b.rest);
@@ -219,6 +239,7 @@ export function createLive(bytes,moduleBytes){
     wasLive=options.live;
   }
   function advance(elapsed,speechTime){
+    if(meta.static)return 0;
     if(wasLive!==options.live) step(true);
     // Bound catch-up after suspension. A paused character still feels wind.
     accumulator+=Math.max(0,Math.min(.1,elapsed));

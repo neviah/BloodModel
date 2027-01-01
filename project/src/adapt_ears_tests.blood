@@ -1,0 +1,60 @@
+namespace bloodmodel
+
+test "two attachments on one temple do not form a pair of ears" {
+    let s=Scene {width:512.0,height:512.0,scale:0.002}
+    s.oval("head_base",0xffccaa,250.0,195.0,0.0,100.0,120.0,95.0)
+    s.oval("Ear_L",0xffccaa,333.0,200.0,1.0,11.0,23.0,13.0)
+    s.oval("Ear_R",0xffccaa,350.0,200.0,1.0,11.0,23.0,13.0)
+    adapt_ears(mut s)
+    assert s.parts[1].colors.is_empty() && s.parts[2].colors.is_empty()
+}
+
+test "ear relief follows the Pix rig labels and leaves Lumi costume components alone" {
+    let s=Scene {width:768.0,height:768.0,scale:0.002}
+    px_head(mut s)
+    s.oval("Ear shell",0x0c0c0c,344.0,108.0,7.0,4.0,10.0,6.0)
+    s.oval("Earpiece",0xffc012,424.0,108.0,7.0,4.0,10.0,6.0)
+    let before=s.clone()
+    adapt_ears(mut s)
+    assert s.parts.len()==before.parts.len()
+    let changed=0u64
+    for i in 0..s.parts.len() {
+        let p=s.parts[i]
+        let original=before.parts[i]
+        assert p.name==original.name
+        if ear_shell_label(p.name) {
+            let a=picture_bounds(s,p)
+            let b=picture_bounds(s,original)
+            assert p.valid() && p.colors.len()==p.points.len()
+            assert a.center.sub(b.center).length_sq()<0.0001 && a.size.sub(b.size).length_sq()<0.0001
+            changed+=1
+        } else if p.name.starts_with("Concha") {
+            assert p.valid() && p.color!=original.color
+            changed+=1
+        } else {assert p.points.len()==original.points.len()}
+    }
+    assert changed==4
+}
+
+test "paired unpainted ears use local orientation and skin tone exactly once" {
+    let s=Scene {width:530.0,height:810.0,scale:0.0011}
+    s.oval("Head",0x94563e,191.0,178.0,11.0,79.0,96.0,73.0)
+    s.oval("Ear.L",0x94563e,266.0,205.0,19.0,11.0,18.0,10.0)
+    s.oval("Ear.R",0x94563e,116.0,188.0,3.0,10.0,18.0,10.0)
+    adapt_ears(mut s)
+    let count=s.parts[1].points.len()
+    assert count>1000 && s.parts[1].valid() && s.parts[2].valid()
+    assert s.parts[1].colors[count-1].x<149.0 && s.parts[1].colors[count-1].x>147.0
+    assert s.parts[1].normals()[count-2].x>0.6 && s.parts[2].normals()[count-2].x< -0.6
+    adapt_ears(mut s)
+    assert s.parts.len()==3 && s.parts[1].points.len()==count
+}
+
+test "tall animal ears above the skull are never replaced by human ears" {
+    let s=Scene {width:530.0,height:810.0,scale:0.0011}
+    s.oval("Head",0x94563e,191.0,178.0,11.0,79.0,96.0,73.0)
+    s.oval("Ear",0x94563e,127.0,85.0,9.0,16.0,55.0,10.0)
+    s.oval("Ear 2",0x94563e,255.0,85.0,9.0,16.0,55.0,10.0)
+    adapt_ears(mut s)
+    assert s.parts[1].colors.is_empty() && s.parts[2].colors.is_empty()
+}

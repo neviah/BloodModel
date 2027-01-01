@@ -16,7 +16,7 @@ priv fn check_frame(s:Scene) -> Option<CheckFrame> {
     let head=s.parts.len()
     for i in 0..s.parts.len() {
         let p=s.parts[i]
-        if p.name=="Face" || p.name=="Skull and jaw" || p.name=="Head" {
+        if portrait_head(p.name) {
             if head!=s.parts.len() {return .None}
             head=i
             for v in p.points {if v.y<chin.y {chin=v}}
@@ -189,7 +189,8 @@ priv fn inspect_face(s:Scene) -> FaceAudit {
         if peak>18.0 {report.warnings.push("Inspect abrupt cheek or jaw turn at $yaw degrees.")}
     }
     for layer in s.parts {
-        if layer.name.starts_with("Pupil") {
+        let label=std.text.ascii_lower_str(layer.name).replace("."," ").replace("_"," ").replace("-"," ")
+        if label=="pupil" || label.starts_with("pupil ") || label=="eye pupil" || label.starts_with("eye pupil ") {
             report.pupil_samples+=1
             if pupil_above_skin(layer,p) {report.pupil_centres_in_front_of_skin+=1}
         }
