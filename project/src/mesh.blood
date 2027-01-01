@@ -76,7 +76,7 @@ pub fn Part.normals(p: Part) -> Vec<math.Vec3> {
 }
 
 // Every strip uses rings in path order, with tangent = u cross v.
-priv fn Part.ring(mut p: Part, center: math.Vec3, u: math.Vec3, v: math.Vec3, sides: u64) {
+pub fn Part.ring(mut p: Part, center: math.Vec3, u: math.Vec3, v: math.Vec3, sides: u64) {
     let first = p.points.len()
     for i in 0..sides {
         let (sn, cs) = std.f32.sin_cos(std.f32.TAU * i.to_f32() / sides.to_f32())

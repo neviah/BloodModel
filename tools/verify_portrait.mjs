@@ -1,0 +1,48 @@
+// Check the portable, unbatched, untextured portrait GLB against the authored guides.
+import {readFileSync as read} from 'node:fs';
+import assert from 'node:assert/strict';
+const [file='generated/rowan.glb',recipe='designs/rowan.json']=process.argv.slice(2);
+const bytes=read(file),length=bytes.readUInt32LE(12);
+assert.equal(bytes.toString('ascii',0,4),'glTF');
+const gltf=JSON.parse(bytes.subarray(20,20+length));
+const binary=28+length;
+function array(id,type){
+  const a=gltf.accessors[id],v=gltf.bufferViews[a.bufferView];
+  const start=binary+(v.byteOffset??0)+(a.byteOffset??0);
+  return new type(bytes.buffer,bytes.byteOffset+start,v.byteLength/type.BYTES_PER_ELEMENT);
+}
+const design=JSON.parse(read(recipe));
+let fibers=0,guides=0,heads=0;
+for(const part of design.parts){
+  if(!['portrait','groom'].includes(part.kind))continue;
+  const mesh=gltf.meshes.find(m=>m.name===part.name);
+  assert(mesh,'Missing '+part.name);
+  const p=mesh.primitives[0],pos=array(p.attributes.POSITION,Float32Array);
+  assert(pos.every(Number.isFinite));
+  const indices=array(p.indices,Uint32Array);
+  if(part.kind==='portrait'){
+    heads++;
+    assert.equal(pos.length/3,113*160+2);
+    assert.equal(indices.length,113*160*6);
+    continue;
+  }
+  const count=part.rows[0][0],sections=4*(part.rows.length-2)+1,n=sections*5+2;
+  assert.equal(pos.length,count*n*3);
+  const colors=array(p.attributes.COLOR_0,Float32Array);
+  assert.equal(colors.length,pos.length);
+  assert(colors.every(c=>c>=0&&c<=1));
+  assert.equal(indices.length,count*sections*30);
+  for(let i=0;i<count;i++){
+    const edges=new Set();
+    for(let j=i*sections*30;j<(i+1)*sections*30;j++){
+      const a=indices[j]-i*n,b=indices[j%3===2?j-2:j+1]-i*n;
+      assert(a>=0&&a<n&&b>=0&&b<n&&a!==b);
+      assert(!edges.has(a*n+b),'Duplicated edge');
+      edges.add(a*n+b);
+    }
+    for(const edge of edges)assert(edges.has((edge%n)*n+Math.floor(edge/n)),'Open strand');
+  }
+  fibers+=count;guides++;
+}
+assert(heads&&guides&&fibers,'Expected a portrait with strands');
+console.log('PASS closed, independently indexed hairs',{heads,guides,fibers});

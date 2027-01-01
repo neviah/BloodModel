@@ -1,0 +1,79 @@
+namespace bloodlive
+
+// Highest intersection under a vertical probe, ignoring vertical faces.
+priv fn floor_hit(v:[f32],start:u64,x:f32,z:f32,ceiling:f32) -> f32 {
+    let y:f32= -1.0e8
+    for k in 0..((v.len()-start)/9) {
+        let i=start+9*k
+        let b=v[i+3]-v[i]
+        let c=v[i+5]-v[i+2]
+        let d=v[i+6]-v[i]
+        let e=v[i+8]-v[i+2]
+        let det=b*e-c*d
+        if det.abs()<1.0e-12 {continue}
+        let r=((x-v[i])*e-(z-v[i+2])*d)/det
+        let s=((z-v[i+2])*b-(x-v[i])*c)/det
+        if r< -0.00001 || s< -0.00001 || r+s>1.00001 {continue}
+        let h=v[i+1]*(1.0-r-s)+v[i+4]*r+v[i+7]*s
+        if h<=ceiling && h>y {y=h}
+    }
+    y
+}
+
+// Sixteen floats per leg: probe X, hip YZ, ankle Z, ankle rest height,
+// swing clearance, half sole, upper/lower lengths, bend direction, then
+// outputs: target Y, foot pitch, pelvis offset, knee DY/DZ and hit flag.
+@export("bm_terrain")
+pub fn terrain(mut v:[f32],legs:u32) -> u32 {
+    let n=legs.to_u64()
+    let start=n*16
+    if n<1 || n>16 || v.len()<start || (v.len()-start)%9!=0 || v.len()>start+9*8192 {return 0}
+    for a in v {if !a.is_finite() || a.abs()>1.0e5 {return 0}}
+    let drop:f32=1.0e8
+    let move_y:f32=0.0
+    let hits:f32=0.0
+    for k in 0..n {
+        let j=16*k
+        let x=v[j]
+        let z=v[j+3]
+        let span=v[j+6]
+        let a=v[j+7]
+        let b=v[j+8]
+        if span<=0.0 || a<=0.0 || b<=0.0 {return 0}
+        let y=floor_hit(v,start,x,z,v[j+1])
+        v[j+15]=0.0
+        if y< -1.0e6 {continue}
+        let back=floor_hit(v,start,x,z-span,v[j+1])
+        let front=floor_hit(v,start,x,z+span,v[j+1])
+        if back< -1.0e6 {back=y}
+        if front< -1.0e6 {front=y}
+        let slope=std.num.min(0.75,std.num.max(-0.75,(front-back)/(span*2.0)))
+        let surface=std.num.max(y,std.num.max(back+slope*span,front-slope*span))
+        let target=surface+v[j+4]+v[j+5]
+        let dz=z-v[j+2]
+        let reach=std.f32.sqrt(std.num.max(0.0,0.99999*(a+b)*(a+b)-dz*dz))
+        drop=std.num.min(drop,target+reach-v[j+1])
+        move_y+=surface
+        hits+=1.0
+        v[j+10]=target
+        v[j+11]= -std.f32.atan(slope)
+        v[j+15]=1.0
+    }
+    if hits==0.0 {return 1}
+    let root=std.num.min(drop,move_y/hits)
+    for k in 0..n {
+        let j=16*k
+        v[j+12]=root
+        if v[j+15]==0.0 {continue}
+        let a=v[j+7]
+        let b=v[j+8]
+        let dy=v[j+10]-v[j+1]-root
+        let dz=v[j+3]-v[j+2]
+        let r=std.num.max(0.000001,std.f32.sqrt(dy*dy+dz*dz))
+        let t=std.num.min(a,std.num.max(-a,(r*r+a*a-b*b)/(2.0*r)))
+        let h=std.f32.sqrt(std.num.max(0.0,a*a-t*t))*v[j+9]
+        v[j+13]=(t*dy+h*dz)/r
+        v[j+14]=(t*dz-h*dy)/r
+    }
+    1
+}

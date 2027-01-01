@@ -1,5 +1,5 @@
 Package {
     name: "bloodlive"
     src: "src"
-    ffi: Ffi { symbols: ["bm_step", "bm_eye", "bm_toon", "bm_ccd", "bm_fabric"] }
+    ffi: Ffi { symbols: ["bm_step", "bm_eye", "bm_toon", "bm_ccd", "bm_fabric", "bm_terrain"] }
 }

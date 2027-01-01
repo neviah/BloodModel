@@ -70,11 +70,11 @@ priv fn mean_score(values: Vec<f32>) -> f32 {
     total / values.len().to_f32()
 }
 
-priv fn step_view(mut s: Scene, sh: Shot, strength: f32) {
+priv fn step_view(mut s: Scene, sh: Shot, strength: f32,bands:u64) {
     let t = s.clone()
     set_camera(mut t, sh.cam)
     let mask = projection(t, sh.grid)
-    warp(mut t, sh.grid, mask, sh.cam.axis == 0)
+    warp_bands(mut t, sh.grid, mask, sh.cam.axis == 0 && bands==24,bands)
     for i in 0..s.parts.len() {
         for j in 0..s.parts[i].points.len() {
             let q = t.parts[i].points[j]
@@ -104,11 +104,20 @@ priv fn solve(mut s: Scene, shots: Vec<Shot>, fit: bool) -> FitLog {
     let axes: Vec<u64> = []
     for sh in shots { axes.push(sh.cam.axis) }
     if fit {
-        for strength in [0.95f32, 0.55, 0.3] {
+        // The side camera uniquely observes depth. Allow extra depth-only
+        // steps when a first estimate is far from the supplied profile.
+        let weights=[0.95f32,0.55,0.30,0.85,0.65,0.55,0.9,0.9,0.8,0.7]
+        let coarse=start.clone()
+        for pass in 0..weights.len() {
+            if shots.len()<2 && pass>=3 {break}
+            if pass==3 {coarse=best.clone()}
+            let bands:u64=if pass<3 {24} else if pass==3 || pass==6 {48} else {96}
+            let strength=weights[pass]
             for i in 0..shots.len() {
+                if pass>=6 && shots[i].cam.axis!=1 {continue}
                 if best[i] < 0.5 || best[i] >= 0.99999 { continue }
                 let trial = s.clone()
-                step_view(mut trial, shots[i], strength)
+                step_view(mut trial, shots[i], strength,bands)
                 let ok = true
                 for p in trial.parts {
                     if !p.valid() { ok = false }
@@ -116,7 +125,7 @@ priv fn solve(mut s: Scene, shots: Vec<Shot>, fit: bool) -> FitLog {
                 if !ok { continue }
                 let next = scores(trial, shots)
                 for j in 0..next.len() {
-                    if next[j] + 0.002 < start[j] { ok = false }
+                    if next[j] + 0.002 < std.num.max(start[j],coarse[j]) { ok = false }
                 }
                 if ok && mean_score(next) > mean_score(best) + 0.00001 {
                     s = move trial

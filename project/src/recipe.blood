@@ -28,10 +28,12 @@ priv fn Piece.tint(part: Piece, pic: image.Image) -> Option<u32> {
     .None
 }
 
-priv fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
+pub fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
     let .Some(color) = part.tint(pic) else { return false }
     let n = part.rows.len()
     if part.name.is_empty() || n == 0 || n > 128 { return false }
+    if part.kind == "portrait" {return s.portrait(part.name,color,part.rows)}
+    if part.kind == "groom" {return s.groom(part.name,color,part.rows)}
     if part.kind == "organic" { return s.organic(part.name, color, part.rows) }
     if part.kind == "section" {return s.sectioned(part.name,color,part.rows)}
     if part.kind == "shell" || part.kind == "patch" {
@@ -95,7 +97,14 @@ pub fn from_recipe(pic: image.Image, text: str) -> Option<Scene> needs { std.sys
     }
     let s = canvas(pic, recipe.metres)
     let total: u64 = 0
+    let dense: u64 = 0
     for p in recipe.parts {
+        if p.kind=="groom" && !p.rows.is_empty() && !p.rows[0].is_empty() {
+            let count=p.rows[0][0]
+            if !count.is_finite() || count<1.0 || count>512.0 {return .None}
+            dense+=count.to_u64()*p.rows.len()*20
+        } else if p.kind=="portrait" {dense+=20000}
+        if dense>1800000 {return .None}
         total += p.rows.len()
         if total > 4096 || !p.construct(pic, mut s) {
             std.sys.Stdio.eprintln("Invalid part '${p.name}'. Check paint, row lengths, positive radii and path order. Limit 4096 rows total.")

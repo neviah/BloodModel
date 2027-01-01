@@ -51,7 +51,8 @@ export function denseCloth(model,wasmBytes){
   if(!e.bm_fabric)return null;
   e.__wasm_call_ctors?.();
   const n=nodes.length,caps=model.capsules.length+meta.balls.length;
-  const start=12*(n+caps*2),len=start+links.length+faces.length+13824;
+  const scratch=e.bm_terrain?Math.max(13824,4096+links.length/4):13824;
+  const start=12*(n+caps*2),len=start+links.length+faces.length+scratch;
   const ptr=e.blood_alloc(len*4,16)>>>0;
   if(!ptr)throw Error('Cannot allocate cloth mesh');
   const data=new Float32Array(e.memory.buffer,ptr,len);
@@ -82,9 +83,12 @@ export function denseCloth(model,wasmBytes){
       pin(p,r);pin(p,r);
     }
   }
-  function step(time,wind,reset=false){
+  let frame=0;
+  function step(time,wind,reset=false,exhaustive=false){
     targets();
-    if(!e.bm_fabric(ptr,len,n,links.length/4,faces.length/3,caps,h,time,wind,+reset))throw Error('Invalid cloth topology');
+    if(reset)frame=0;
+    const mode=reset?1:exhaustive||!e.bm_terrain?0:2+frame++;
+    if(!e.bm_fabric(ptr,len,n,links.length/4,faces.length/3,caps,h,time,wind,mode))throw Error('Invalid cloth topology');
   }
   // World-space normals are recomputed after constraints and seam welding.
   function upload(out){

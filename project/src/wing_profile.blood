@@ -1,0 +1,54 @@
+namespace bloodmodel
+
+// A narrow crest above the thorax is a folded-wing hypothesis. Return its
+// base interval, apex X, base Y and apex Y in original profile coordinates.
+priv fn wing_outline(g:Grid,axes:Vec<f32>,height:f32) -> Vec<f32> {
+    let width=axes[2]-axes[1]
+    if width<24.0*g.step {return []}
+    let upper:Vec<f32> = []
+    for j in 0..=48 {
+        let sx=axes[1]+width*j.to_f32()/48.0
+        let x=std.num.min(g.w-2,(sx/g.step).to_u64()+1)
+        let y:u64=1
+        while y<g.h-1 && !g.mask[y*g.w+x] {y+=1}
+        if y==g.h-1 {return []}
+        upper.push((y-1).to_f32()*g.step)
+    }
+    let crest:Vec<f32> = []
+    let best=0.105*height
+    for j in 14..=36 {
+        let base=std.num.min(upper[j-12],upper[j+12])
+        let rise=base-upper[j]
+        if rise<=best || upper[j-3]-upper[j]<rise*0.15 || upper[j+3]-upper[j]<rise*0.15 {continue}
+        let l=j
+        let r=j
+        while l>0 && upper[l]<base {l-=1}
+        while r<48 && upper[r]<base {r+=1}
+        if r-l<7 {continue}
+        best=rise
+        crest=[axes[1]+width*l.to_f32()/48.0,axes[1]+width*j.to_f32()/48.0,
+            axes[1]+width*r.to_f32()/48.0,base,upper[j]]
+    }
+    move crest
+}
+
+priv fn wing_panels(mut design:Recipe,pic:image.Image,g:Grid,crest:Vec<f32>,depth:f32) {
+    for side in [1.0f32,-1.0] {
+        let rows:Vec<Vec<f32>> = []
+        for j in 0..=16 {
+            let t=j.to_f32()/16.0
+            let sy=crest[4]+t*(crest[3]-crest[4]+depth*0.65)
+            let y=std.num.min(g.h-2,(sy/g.step).to_u64()+1)
+            let x=std.num.min(g.w-2,(crest[1]/g.step).to_u64()+1)
+            let l=x
+            let r=x
+            while l>1 && g.mask[y*g.w+l-1] && l.to_f32()*g.step>crest[0] {l-=1}
+            while r<g.w-2 && g.mask[y*g.w+r+1] && r.to_f32()*g.step<crest[2] {r+=1}
+            let cx=(l+r-1).to_f32()*g.step*0.5
+            let taper=1.0-0.5*smooth_unit((t-0.72)/0.28)
+            let radius=std.num.max(0.6,(r-l+1).to_f32()*0.5*g.step*taper)
+            rows.push([cx,sy,side*depth*(1.24-0.73*t),radius,std.num.min(radius,depth*(0.07+0.16*t))])
+        }
+        inferred_piece(mut design,pic,if side>0.0 {"Wing"} else {"Wing far"},rows)
+    }
+}

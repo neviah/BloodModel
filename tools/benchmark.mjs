@@ -13,7 +13,7 @@ const check = (condition, message) => { if (!condition) fail(message) };
 const hash = data => createHash('sha256').update(data).digest('hex');
 const rounded = value => +value.toFixed(6);
 
-function png(w, h, rgba) {
+export function png(w, h, rgba) {
   const be = n => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b };
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
@@ -130,6 +130,7 @@ function animationStats({g,read}) {
 // Evaluate the active scene at the default pose (no animation sampled).
 function prepare(model, view) {
   const {g,read}=model;
+  const yaw=Number.isFinite(view)?view:0,cs=Math.cos(yaw),sn=Math.sin(yaw);
   const world=new Map(), primitives=[], joints=new Set(), warnings=new Set();
   let vertices=0, triangles=0, meshes=0;
   let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
@@ -204,9 +205,9 @@ function prepare(model, view) {
         }
         const x=pos[3*k],y=pos[3*k+1],z=pos[3*k+2], o=6*k;
         const X=m[0]*x+m[1]*y+m[2]*z+m[3], Y=m[4]*x+m[5]*y+m[6]*z+m[7], Z=m[8]*x+m[9]*y+m[10]*z+m[11];
-        v[o]=view==='side'?-Z:view==='back'?-X:X;
+        v[o]=view==='side'?-Z:view==='back'?-X:cs*X-sn*Z;
         v[o+1]=-Y;
-        v[o+2]=view==='side'?X:view==='back'?-Z:Z;
+        v[o+2]=view==='side'?X:view==='back'?-Z:sn*X+cs*Z;
         minX=Math.min(minX,v[o]); maxX=Math.max(maxX,v[o]);
         minY=Math.min(minY,v[o+1]); maxY=Math.max(maxY,v[o+1]);
         for(let c=0;c<3;c++) v[o+3+c]=factor[c]*(color?color[k*size+c]:1);

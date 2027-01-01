@@ -86,6 +86,54 @@ export function parseModel(bytes){
   return {meta,bones,clips,meshes,atlas,maps};
 }
 
+function groundAdapter(bones,meta,wasm){
+  if(!wasm.bm_terrain)return null;
+  const legs=[];
+  for(const foot of bones){
+    if(!/^(Fore\.)?Foot\.[LR]$/.test(foot.name))continue;
+    const shin=bones[foot.parent],hip=bones[shin?.parent];
+    if(!hip||!hip.name.includes('Thigh')||!shin.name.includes('Shin'))continue;
+    legs.push({foot,shin,hip,bend:bones.find(b=>b.name==='Bend.'+shin.name)});
+  }
+  if(!legs.length)return null;
+  const size=16*legs.length,capacity=size+8192*9;
+  const ptr=wasm.blood_alloc(capacity*4,16)>>>0;
+  if(!ptr)throw Error('Ground probe allocation failed');
+  const a=new Float32Array(wasm.memory.buffer,ptr,capacity);
+  function turn(bone,angle){
+    const p=bone.pose;
+    p[3]=Math.sin(angle/2);p[4]=p[5]=0;p[6]=Math.cos(angle/2);
+  }
+  const angle=(dy,dz)=>Math.atan2(-dz,-dy);
+  return {legs,buffer:a,apply(surface){
+    const {triangles,baseHeight}=surface;
+    if(!triangles.length||triangles.length%9||triangles.length>capacity-size)throw Error('Expected 1–8192 ground triangles');
+    a.fill(0,0,size);a.set(triangles,size);
+    for(const [k,{hip,shin,foot}] of legs.entries()){
+      const p=hip.world,f=foot.world,rest=-foot.inverse[13];
+      const clearance=Math.max(0,f[13]-rest-(baseHeight?.(f[12],f[14])??0));
+      a.set([f[12],p[13],p[14],f[14],rest,clearance,.034*meta.height,
+        Math.hypot(shin.pose[1],shin.pose[2]),Math.hypot(foot.pose[1],foot.pose[2]),
+        foot.name.startsWith('Fore.')?-1:1],16*k);
+    }
+    if(!wasm.bm_terrain(ptr,size+triangles.length,legs.length))throw Error('Invalid ground probes');
+    if(!legs.some((_,k)=>a[16*k+15]))return false;
+    bones[0].pose[1]+=a[12];
+    for(const [k,{hip,shin,foot,bend}] of legs.entries()){
+      const i=k*16;
+      if(!a[i+15])continue;
+      const dy=a[i+13],dz=a[i+14];
+      const u=angle(dy,dz)-angle(shin.pose[1],shin.pose[2]);
+      const v=angle(a[i+10]-a[i+1]-a[i+12]-dy,a[i+3]-a[i+2]-dz)-angle(foot.pose[1],foot.pose[2]);
+      const parent=bones[hip.parent].world;
+      turn(hip,u-Math.atan2(parent[6],parent[5]));
+      turn(shin,v-u);turn(foot,a[i+11]-v);
+      if(bend)turn(bend,(v-u)/2);
+    }
+    return true;
+  }};
+}
+
 export function createLive(bytes,moduleBytes){
   const {meta,bones,clips,meshes,atlas,maps}=parseModel(bytes);
   const wasm=new WebAssembly.Instance(new WebAssembly.Module(moduleBytes)).exports;
@@ -100,6 +148,7 @@ export function createLive(bytes,moduleBytes){
   const length=extra+(extended?2+(triangles.length+capsules.length)*3+history:0),size=144,eyeBytes=size*size*4;
   const ptr=wasm.blood_alloc(length*4,16)>>>0, pixels=wasm.blood_alloc(eyeBytes,16)>>>0;
   if(!ptr||!pixels) throw Error('Blood memory allocation failed.');
+  const ground=groundAdapter(bones,meta,wasm);
   const a=new Float32Array(wasm.memory.buffer,ptr,length);
   const rgba=new Uint8Array(wasm.memory.buffer,pixels,eyeBytes);
   if(extended){
@@ -141,6 +190,15 @@ export function createLive(bytes,moduleBytes){
       if(i) product(b.world,bones[b.parent].world,b.local);
       else b.world.set(b.local);
       for(let j=0;j<3;j++) a[12*i+j+1]=b.world[12+j];
+    }
+    if(ground&&options.surface){
+      const surface=options.surface(clip,time/clip.seconds,clock);
+      if(surface&&ground.apply(surface))for(const [i,b] of bones.entries()){
+        transform(b.local,b.pose);
+        if(i)product(b.world,bones[b.parent].world,b.local);
+        else b.world.set(b.local);
+        for(let j=0;j<3;j++)a[12*i+1+j]=b.world[12+j];
+      }
     }
     for(let i=0;i<balls;i++){
       const [id,x,y,z,r]=meta.balls[i],p=point(bones[id].world,[x,y,z]);
@@ -193,6 +251,6 @@ export function createLive(bytes,moduleBytes){
     step(true);
   }
   reset();
-  return {meta,bones,meshes,clips,atlas,maps,triangles,capsules,ramps,palette,skin,options,advance,choose,reset,eye,size,
+  return {meta,bones,meshes,clips,atlas,maps,triangles,capsules,ramps,palette,skin,options,ground,advance,choose,reset,eye,size,
     gust:(strength=16)=>{burst=strength},get clip(){return clip},get phase(){return time/clip.seconds}};
 }

@@ -8,7 +8,7 @@ priv fn quadruped_shape(s: Scene) -> bool {
     let front = false
     let hind = false
     for p in s.parts {
-        if p.name == "Quadruped" { return true }
+        if p.name == "Quadruped" || p.name=="Biped" { return true }
         if named_shape(p.name,"Foreleg") { front=true }
         if named_shape(p.name,"Hindleg") { hind=true }
     }
@@ -128,7 +128,9 @@ priv fn paw_bounds(s: Scene,body: Bounds,front: bool,left: bool) -> Bounds {
 priv fn quadruped_rig(s: Scene) -> RigSpec {
     let spec=RigSpec { joints:[],bindings:[],links:[],colliders:[],clips:[] }
     let body=picture_bounds(s,s.parts[0])
+    let biped=false
     for p in s.parts {
+        if p.name=="Biped" {biped=true;body=picture_bounds(s,p)}
         if p.name=="Torso" || p.name=="Body" || p.name=="Quadruped" { body=picture_bounds(s,p) }
     }
     let back=paw_bounds(s,body,false,true)
@@ -136,6 +138,7 @@ priv fn quadruped_rig(s: Scene) -> RigSpec {
     let mid=body.center.x
     let hip=math.Vec3.new(mid,back.lo.y,back.center.z)
     let shoulder=math.Vec3.new(mid,fore.lo.y,fore.center.z)
+    if biped {shoulder=math.Vec3.new(mid,body.center.y,body.center.z+body.size.z*0.3)}
     let head=math.Vec3.new(mid,body.lo.y,body.hi.z)
     for p in s.parts {
         if p.name=="Head" {
@@ -153,6 +156,7 @@ priv fn quadruped_rig(s: Scene) -> RigSpec {
     place(mut spec,"Head","Neck",head,"bone")
     let skin: Vec<str> = ["Hips","Spine","Chest","Neck","Head"]
     for front in [false,true] {
+        if front && biped {continue}
         let prefix=if front { "Fore." } else { "" }
         let anchor=if front { "Chest" } else { "Hips" }
         let leg=if front { "Foreleg" } else { "Hindleg" }
@@ -164,6 +168,15 @@ priv fn quadruped_rig(s: Scene) -> RigSpec {
             let base=math.Vec3.new(b.center.x,b.lo.y,b.center.z)
             let foot=math.Vec3.new(b.center.x,b.hi.y-0.1*b.size.y,b.center.z)
             knee.z+=b.size.y*(if front { -0.055 } else { 0.055 })
+            // Sample three local centroids for bent limbs. The bounding box
+            // centre alone misses a hock when shin and thigh point apart.
+            for p in s.parts {
+                if !named_shape(p.name,leg) || (picture_bounds(s,p).center.x>=mid)!=left {continue}
+                base.z=leg_axis(s,p,base.y,b)
+                knee.z=leg_axis(s,p,knee.y,b)
+                foot.z=leg_axis(s,p,foot.y,b)
+                break
+            }
             let upper="${prefix}Thigh$side"
             let lower="${prefix}Shin$side"
             let end="${prefix}Foot$side"
@@ -231,8 +244,26 @@ priv fn quadruped_rig(s: Scene) -> RigSpec {
         }
     }
     spec.clips.push(ClipSpec {name:"Idle",style:"idle",seconds:3.2,intensity:0.75,wind:0.5,tracks:[]})
-    spec.clips.push(ClipSpec {name:"Trot",style:"trot",seconds:1.1,intensity:0.74,wind:1.7,tracks:[]})
-    spec.clips.push(ClipSpec {name:"Bound",style:"bound",seconds:0.84,intensity:0.85,wind:3.1,tracks:[]})
+    if biped {
+        spec.clips.push(ClipSpec {name:"Walk",style:"walk",seconds:1.2,intensity:0.65,wind:1.2,tracks:[]})
+        spec.clips.push(ClipSpec {name:"Run",style:"run",seconds:0.8,intensity:0.8,wind:2.4,tracks:[]})
+    } else {
+        spec.clips.push(ClipSpec {name:"Trot",style:"trot",seconds:1.1,intensity:0.74,wind:1.7,tracks:[]})
+        spec.clips.push(ClipSpec {name:"Bound",style:"bound",seconds:0.84,intensity:0.85,wind:3.1,tracks:[]})
+    }
     if wings { flight_clip(mut spec) }
     move spec
+}
+
+priv fn leg_axis(s:Scene,p:Part,y:f32,b:Bounds) -> f32 {
+    let weight:f32=0.0
+    let sum:f32=0.0
+    let scale=std.num.max(0.00001,0.14*b.size.y)
+    for v in p.points {
+        let distance=(s.height-v.y/s.scale-y).abs()
+        let w=std.num.max(0.0,1.0-distance/scale)
+        weight+=w
+        sum+=w*v.z/s.scale
+    }
+    if weight>0.0 {sum/weight} else {b.center.z}
 }

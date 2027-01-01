@@ -4,6 +4,8 @@ When the user supplies just a picture in this project, treat it as a request for
 
 ## Development tools
 
+For work in v0.6.0, consult [PROFILE_POSE.md](PROFILE_POSE.md), [PORTRAIT.md](PORTRAIT.md) and [SENSING.md](SENSING.md). Check inferred hair and wing hypotheses visually. Preserve unmodified user inputs and keep comparison material private.
+
 Read [STUDIO.md](STUDIO.md) for estimated rear geometry, left-facing creature profiles, terrain clips, vertex cloth, material rendering and automatic geometry switching. Use `-Infer figure -Complete` for front-facing humanoid drafts and `-Infer creature` only for an isolated left-facing side view. Inspect inferred landmarks and the unseen side. Keep unbatched editable parts. A profile score measures only the supplied side. Run `node tools/verify_studio.mjs generated/lumi-next.glb` on the authored terrain and cloth example.
 
 See [the development guide](DEVELOPMENT.md) for the new command flags. A clean, upright picture supports a measured draft with `-Infer figure -Fit -AutoRig`. A rotationally symmetric object supports `-Infer object -Fit`. Inspect all four views and replace guessed parts and hidden details, using the editable design as a starting point. For unusual anatomy use [creature rigs](CREATURES.md) and the organic surface primitive. For engine deliveries use [game levels of detail](LOD.md), [swept contacts](PHYSICS.md) and the [benchmark](BENCHMARK.md) as appropriate.

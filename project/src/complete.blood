@@ -35,7 +35,13 @@ priv fn finish_back(mut design:Recipe,pic:image.Image) {
     let left:f32=1.0e9
     let right:f32=-1.0e9
     let count:u64=0
+    let flanks:u64=0
+    let nape:f32=0.0
     for p in design.parts {
+        if p.name.starts_with("Side tail") && !p.rows.is_empty() {
+            flanks+=1
+            nape=std.num.max(nape,p.rows[p.rows.len()-1][1])
+        }
         if p.name.starts_with("Leg") && p.rows.len()>=4 {
             let k=p.rows.len()/2
             let m=p.rows[k]
@@ -110,6 +116,27 @@ priv fn finish_back(mut design:Recipe,pic:image.Image) {
             let upper:Vec<Vec<f32>> = []
             for k in 0..std.num.max(1,cap.len()/5) {upper.push(cap[k].clone())}
             let color=section_paint(pic,upper)
+            // Continue the crown around the nape only when two flanking
+            // masses or a distinct hairline are visible. Sample both temples
+            // to pick up short cropped hair hidden by a broad forehead.
+            let temples:Vec<Vec<f32>> = []
+            for k in (cap.len()/8)..(cap.len()/2) {
+                let r=cap[k]
+                for side in [1.0f32,-1.0] {
+                    temples.push([r[0]+side*r[3]*0.92,r[1],0.0,r[3]*0.09,1.0])
+                }
+            }
+            if !temples.is_empty() && flanks<2 {
+                let shade=section_paint(pic,temples)
+                if shade[0]+shade[1]+shade[2]+120<color[0]+color[1]+color[2] {color=shade.clone()}
+            }
+            let contrast:f32=0.0
+            for channel in 0..3 {
+                contrast+=(part.paint[channel].to_f32()-color[channel].to_f32()).abs()
+            }
+            if flanks>=2 || contrast>110.0 {
+                rear_locks(mut additions,cap,color,nape,bottom,height,peak)
+            }
             additions.push(Piece {kind:"loft",name:"Hair rear",paint:move color,rows:move cap})
             let x=part.rows[n-1][0]
             let ry=height*0.13
@@ -118,4 +145,40 @@ priv fn finish_back(mut design:Recipe,pic:image.Image) {
         design.parts[id]=move part
     }
     for p in additions {design.parts.push(p.clone())}
+}
+
+// Seven tapered ribbons follow the local curvature of the posterior scalp.
+// The tail length is a bounded estimate from visible side hair. The cap
+// remains a solid backing, so parting the strands never opens a skull gap.
+priv fn rear_locks(mut pieces:Vec<Piece>,cap:Vec<Vec<f32>>,color:Vec<u32>,
+    nape:f32,bottom:f32,h:f32,peak:f32) {
+    if cap.len()<6 {return}
+    let extension=std.num.max(0.0,std.num.min(0.38*h,nape-bottom))
+    for i in 0..7 {
+        let rows:Vec<Vec<f32>> = []
+        let u=(i.to_f32()-3.0)*0.245
+        let radial=std.f32.sqrt(1.0-u*u)
+        let start=cap.len()/4
+        let stride=std.num.max(1,cap.len()/18)
+        let j=start
+        while j<cap.len() {
+            let row=cap[j]
+            let t=(j-start).to_f32()/(cap.len()-start).to_f32()
+            let x=row[0]+u*row[3]*(1.0+0.08*std.f32.sin(std.f32.PI*t))
+            let z=row[2]-row[4]*radial
+            let width=std.num.max(0.4,row[3]*(0.07+0.08*std.f32.sin(std.f32.PI*t)))
+            rows.push([x,row[1],z,width,width*0.44])
+            j+=stride
+        }
+        let last=rows[rows.len()-1].clone()
+        let end=bottom+extension*(1.0-u.abs()*0.52)-h*(0.025+0.044*u.abs())
+        if end>last[1] {
+            for k in 1..=4 {
+                let t=k.to_f32()*0.25
+                let w=std.num.max(0.35,last[3]*(1.0-t*t))
+                rows.push([last[0]-peak*u*t*0.12,last[1]+(end-last[1])*t,last[2]+0.065*h*t,w,w*0.53])
+            }
+        }
+        pieces.push(Piece {name:"Back lock $i",kind:"loft",paint:color.clone(),rows:move rows})
+    }
 }

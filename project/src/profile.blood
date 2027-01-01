@@ -9,14 +9,19 @@ pub struct BodyPlan {
     spans:Vec<Vec<f32>>
     axes:Vec<f32>
     mirrored_pairs:u64
+    support_votes:Vec<u64>
+    dorsal_peak:Vec<f32>
 }
 
 priv fn body_plan(g:Grid) -> BodyPlan {
     let b=extent(g.mask,g.w)
     let h=b[3]-b[1]
     let w=b[2]-b[0]
-    let plan=BodyPlan {family:"axial",support_y:0.0,spans:[],axes:[],mirrored_pairs:0}
+    let plan=BodyPlan {family:"axial",support_y:0.0,spans:[],axes:[],mirrored_pairs:0,
+        support_votes:Vec.filled(9,0),dorsal_peak:[]}
     let best:f32=0.0
+    let candidates:Vec<Vec<Vec<f32>>> = []
+    let heights:Vec<f32> = []
     for band in 0..10 {
         let y=b[1]+(h-1)*(72+band*2)/100
         let spans:Vec<Vec<f32>> = []
@@ -34,13 +39,34 @@ priv fn body_plan(g:Grid) -> BodyPlan {
             if hit {spans.push([(start-1).to_f32()*g.step,(x-1).to_f32()*g.step])}
         }
         let n=spans.len()
-        if n<2 || n>8 {continue}
+        if n>8 {continue}
+        if n==0 {plan.support_votes[0]+=1;continue}
+        if n==1 {
+            let span=spans[0]
+            let center=((span[0]+span[1])*0.5/g.step+1.0-b[0].to_f32())/w.to_f32()
+            if span[1]-span[0]>0.21*w.to_f32()*g.step || center<0.19 || center>0.83 {
+                plan.support_votes[0]+=1
+                continue
+            }
+        }
+        plan.support_votes[n]+=1
+        candidates.push(move spans)
+        heights.push((y.to_f32()-0.5)*g.step)
+    }
+    for k in 0..candidates.len() {
+        let spans=candidates[k]
+        let n=spans.len()
+        // A single narrow support must persist across most slices. Multiple
+        // paired supports can become visible only near the feet.
+        if plan.support_votes[n]<(if n==1 {6} else {2}) {continue}
         let spread=(spans[n-1][0]-spans[0][1])/(w.to_f32()*g.step)
-        let score=n.to_f32()+spread-0.004*(band.to_f32()-5.0).abs()
+        let target=(b[1].to_f32()+0.82*h.to_f32())*g.step
+        let score=plan.support_votes[n].to_f32()+spread+0.3*n.to_f32()-
+            0.14*(heights[k]-target).abs()/(h.to_f32()*g.step)
         if score>best {
             best=score
-            plan.spans=move spans
-            plan.support_y=(y.to_f32()-0.5)*g.step
+            plan.spans=spans.clone()
+            plan.support_y=heights[k]
         }
     }
     let left=(b[0]-1).to_f32()*g.step
@@ -48,11 +74,16 @@ priv fn body_plan(g:Grid) -> BodyPlan {
     if !plan.spans.is_empty() {
         let n=plan.spans.len()
         plan.mirrored_pairs=n
-        plan.family=if n==2 {"quadruped"} else {"many-legged"}
+        plan.family=if n==1 {"biped"} else if n==2 {"quadruped"} else {"many-legged"}
         let x=plan.spans[0][0]
         let z=plan.spans[n-1][1]
         plan.axes=[left, std.num.max(left+0.08*length,x-0.03*length),
             std.num.min(left+0.94*length,z+0.06*length),left+length]
+        if n==1 {
+            plan.axes[1]=left+0.25*length
+            plan.axes[2]=std.num.min(left+0.95*length,std.num.max(left+0.72*length,z+0.06*length))
+        }
+        plan.dorsal_peak=wing_outline(g,plan.axes,h.to_f32()*g.step)
     } else {plan.axes=[left,left+0.23*length,left+0.68*length,left+length]}
     move plan
 }
@@ -79,17 +110,18 @@ priv fn profile_recipe(pic:image.Image,g:Grid,plan:BodyPlan) -> Option<Recipe> {
             total+=y.to_f32()*g.step
             count+=1.0
         }
-        belly=std.num.max(top+0.42*h,std.num.min(top+0.76*h,total/count))
+        if count>0.0 {belly=std.num.max(top+0.42*h,std.num.min(top+0.76*h,total/count))}
     }
     for segment_id in 0..3 {
         let rings:Vec<Vec<f32>> = []
         let paint:Vec<Vec<f32>> = []
-        let name=if segment_id==0 {"Head"} else if segment_id==2 {"Tail"} else if legged {"Body"} else {"Axial trunk"}
+        let name=if segment_id==0 {"Head"} else if segment_id==2 {"Tail"} else if plan.family=="biped" {"Biped"} else if legged {"Body"} else {"Axial trunk"}
         let l=plan.axes[segment_id]
         let r=plan.axes[segment_id+1]
         // Overlap the rounded cranium and shoulders. End the head behind
         // the foreleg centre so a bent neck does not open a flat crack.
-        if legged && segment_id==0 { r=std.num.min(plan.axes[2]-g.step,plan.spans[0][1]) }
+        if legged && segment_id==0 { r=std.num.min(plan.axes[2]-g.step,std.num.min(r+0.14*length,plan.spans[0][1])) }
+        if plan.family=="biped" && segment_id==0 {r=plan.axes[1]+0.09*length}
         if r-l<1.0 {return .None}
         for j in 0..=32 {
             let sx=l+(r-l)*j.to_f32()/32.0
@@ -107,13 +139,16 @@ priv fn profile_recipe(pic:image.Image,g:Grid,plan:BodyPlan) -> Option<Recipe> {
                 while end<z && g.mask[(end+1)*g.w+x] {end+=1}
                 if end+2<z && end-a>4 { y1=end.to_f32()*g.step }
                 y1=std.num.max(y0+g.step,std.num.min(y1,lower))
-                let tuck=smooth_unit((sx-plan.axes[1])/(r-plan.axes[1]))
+                let tuck=smooth_unit((sx-plan.axes[1])/std.num.max(g.step,r-plan.axes[1]))
                 y1-=0.24*tuck*(y1-y0)
             }
             if legged && segment_id==1 {
                 if y1>belly+0.06*h {y1=std.num.max(y0+g.step,belly)}
-                let root=smooth_unit((sx-l)/(plan.spans[0][1]-l))
+                let root=smooth_unit((sx-l)/std.num.max(g.step,std.num.min(0.14*length,plan.spans[0][1]-l)))
                 y0=std.num.max(y0,(1.0-root)*(belly-0.32*h)+root*y0)
+                if !plan.dorsal_peak.is_empty() && sx>=plan.dorsal_peak[0] && sx<=plan.dorsal_peak[2] {
+                    y0=std.num.max(y0,plan.dorsal_peak[3])
+                }
                 y0=std.num.min(y1-g.step,y0)
             }
             let cy=(y0+y1)*0.5
@@ -141,24 +176,34 @@ priv fn profile_recipe(pic:image.Image,g:Grid,plan:BodyPlan) -> Option<Recipe> {
         let span=plan.spans[i]
         let center=(span[0]+span[1])*0.5
         let width=span[1]-span[0]
-        let label=if i==0 {"Foreleg"} else if i+1==plan.spans.len() {"Hindleg"} else {"Midleg $i"}
+        let label=if i+1==plan.spans.len() {"Hindleg"} else if i==0 {"Foreleg"} else {"Midleg $i"}
         for side in [1.0f32,-1.0] {
             let rows:Vec<Vec<f32>> = []
             let offset=side*depth*0.57
             let start=belly-0.18*h
+            let cursor=center
             for j in 0..=18 {
                 let y=start+(floor-start)*j.to_f32()/18.0
                 let line=std.num.min(b[3]-1,(y/g.step).to_u64()+1)
-                let x=std.num.min(b[2]-1,(center/g.step).to_u64()+1)
+                let x=std.num.min(b[2]-1,(cursor/g.step).to_u64()+1)
+                // Keep following the nearest foreground run when the leg
+                // bends outside the initial support column.
+                if !g.mask[line*g.w+x] {
+                    for delta in 1..=(width/g.step).to_u64() {
+                        if x>=b[0]+delta && g.mask[line*g.w+x-delta] {x-=delta;break}
+                        if x+delta<b[2] && g.mask[line*g.w+x+delta] {x+=delta;break}
+                    }
+                }
                 let lo=x
                 let hi=x
                 while lo>b[0] && g.mask[line*g.w+lo-1] {lo-=1}
                 while hi<b[2] && g.mask[line*g.w+hi] {hi+=1}
                 let radius=width*0.5
-                let cx=center
+                let cx=cursor
                 if y>belly && hi>lo+1 && (hi-lo).to_f32()*g.step<width*2.0 {
-                    radius=0.5*(hi-lo).to_f32()*g.step
-                    cx=((lo+hi).to_f32()*0.5-1.0)*g.step
+                    radius=0.5*(hi-lo+1).to_f32()*g.step
+                    cx=((lo+hi).to_f32()*0.5-0.5)*g.step
+                    cursor=cx
                 }
                 if y<belly {radius*=1.22}
                 rows.push([cx,y,offset,radius,std.num.min(0.5*depth,radius)])
@@ -166,6 +211,7 @@ priv fn profile_recipe(pic:image.Image,g:Grid,plan:BodyPlan) -> Option<Recipe> {
             inferred_piece(mut design,pic,if side>0.0 {label.clone()} else {"$label far"},rows)
         }
     }
+    if !plan.dorsal_peak.is_empty() { wing_panels(mut design,pic,g,plan.dorsal_peak,depth) }
     .Some(move design)
 }
 

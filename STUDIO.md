@@ -1,6 +1,6 @@
-# BloodModel Studio v0.5.0
+# BloodModel Studio guide
 
-The Windows v0.5.0 ZIP includes the executable, editable sources and local examples. Extract the entire archive. Open [Lumi](examples/lumi-next.live.html) or [Pip](examples/pip-next.live.html) in a WebGL 2 browser. Try Walk on Lumi or Trot on Pip, drag to an angle and zoom out. The badge tells you which geometry level is active. Turn off **Toon shading & ink** for physically based shading. Pause, send a gust and switch **Mesh cloth** off and on to compare the two solvers.
+The Windows v0.6.0 ZIP includes the executable, editable sources and local examples. Extract the entire archive. Open [Lumi](examples/lumi-next.live.html) or [Pip](examples/pip-next.live.html) in a WebGL 2 browser. Try Walk on Lumi or Trot on Pip, drag to an angle and zoom out. The badge tells you which geometry level is active. Turn off **Toon shading & ink** for physically based shading. Pause, send a gust and switch **Mesh cloth** off and on to compare the two solvers.
 
 ## Start from a picture
 

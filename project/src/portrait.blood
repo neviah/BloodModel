@@ -1,0 +1,154 @@
+namespace bloodmodel
+
+// Local compact support avoids pushing the rear of the cranium while
+// modelling the orbital rim, nasal bridge and mouth.
+priv fn facial_field(x:f32,y:f32,rx:f32,ry:f32) -> f32 {
+    let f=std.num.max(0.0,1.0-x*x/(rx*rx)-y*y/(ry*ry))
+    f*f*f
+}
+
+// Coordinates are normalized by half-width (X) and crown-to-chin length (Y).
+// The second row controls eye positions and projection of individual planes.
+pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
+    if rows.len()!=2 || rows[0].len()!=6 || rows[1].len()!=6 {return false}
+    for r in rows {for v in r {if !v.is_finite() || v.abs()>100000.0 {return false}}}
+    let frame=rows[0]
+    let a=rows[1]
+    for j in 3..6 {if frame[j]<=0.0 {return false}}
+    if a[0]<0.26 || a[0]>0.56 || a[1]<0.4 || a[1]>0.59 {return false}
+    for j in 2..6 {if a[j]<0.0 || a[j]>1.8 {return false}}
+    let p=Part {name:name.clone(),color}
+    let n:u64=160
+    for j in 0..=112 {
+        let t=0.001+0.998*j.to_f32()/112.0
+        let dome=std.f32.sqrt(4.0*t*(1.0-t))
+        let jaw=smooth_unit((t-0.63)/0.37)
+        let width=dome*(1.0-0.14*jaw)
+        let center=0.49*smooth_unit((t-0.68)/0.32)-0.07*(1.0-smooth_unit(t*2.5))
+        for k in 0..n {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/n.to_f32())
+            let x=cs*width
+            let u=x.abs()
+            let eye=u-a[0]
+            let y=t-a[1]
+            let z=sn*dome+center
+            if sn>0.0 {
+                // Flatten frontal planes toward the temples, leaving a rounded occiput.
+                let frontal=dome*(1.0+0.20*cs*cs)
+                z=center+sn*(frontal*(1.0-jaw)+0.74*dome*jaw)
+                let relief=0.0f32
+                relief-=0.12*a[2]*facial_field(eye,y,0.39,0.104)
+                relief+=0.063*a[2]*facial_field(eye,y+0.062+0.018*eye,0.46,0.069)
+                relief+=0.083*a[3]*facial_field(eye-0.095,y-0.103,0.49,0.135)
+                relief-=0.052*a[3]*facial_field(eye-0.23,y-0.22,0.29,0.17)
+                // Glabella, dorsum, tip, alae and the depression under the nose.
+                relief+=a[4]*(0.138*facial_field(x,y-0.071,0.18,0.22)
+                    +0.236*facial_field(x,y-0.152,0.19,0.095)
+                    +0.127*facial_field(u-0.135,y-0.177,0.137,0.066))
+                relief-=0.028*facial_field(x,y-0.215,0.063,0.05)
+                relief+=0.052*facial_field(x,t-0.771,0.52,0.116)
+                relief-=0.028*facial_field(x,t-0.848,0.32,0.064)
+                relief+=0.062*a[5]*facial_field(x,t-0.909,0.4,0.092)
+                z+=smooth_unit(sn*3.0)*relief
+            }
+            let lower=smooth_unit((t-0.71)/0.29)
+            let skull_y=t-0.14*lower*(1.0-sn)*dome
+            p.points.push(s.point(frame[0]+frame[3]*0.5*x,frame[1]+frame[4]*skull_y,frame[2]+frame[5]*0.5*z))
+            if j>0 {
+                let i=j*n+k
+                let b=j*n+(k+1)%n
+                p.quad(i-n,b-n,b,i)
+            }
+        }
+    }
+    let start=s.point(frame[0],frame[1],frame[2]-0.035*frame[5])
+    let end=s.point(frame[0],frame[1]+frame[4],frame[2]+0.245*frame[5])
+    p.close(start,end,n)
+    s.parts.push(move p)
+    true
+}
+
+// Transport an orthonormal frame along a cubic guide. Each follicle is
+// distributed by a golden-angle disk, then displaced by its own curl.
+pub fn Scene.groom(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
+    if rows.len()<3 || rows.len()>33 {return false}
+    for r in rows {
+        if r.len()!=4 {return false}
+        for v in r {if !v.is_finite() || v.abs()>100000.0 {return false}}
+    }
+    let a=rows[0]
+    if a[0]<1.0 || a[0]>512.0 || a[0].floor()!=a[0] || a[1]<=0.0 || a[2].abs()>8.0 {return false}
+    let path:Vec<math.Vec4> = []
+    for j in 1..rows.len() {
+        let r=rows[j]
+        if r[3]<=0.0 {return false}
+        path.push(knot(r[0],r[1],r[2],r[3]))
+    }
+    let last=path.len()-1
+    let centers:Vec<math.Vec3> = []
+    let spans:Vec<f32> = []
+    for j in 0..last {
+        let b=path[j]
+        let c=path[j+1]
+        let m=c.sub(path[if j==0 {0} else {j-1}])
+        let d=path[std.num.min(last,j+2)].sub(b)
+        for k in 0..4 {
+            let t=k.to_f32()*0.25
+            let q=b.add(c.sub(b).scale(smooth_unit(t))).add(m.scale(0.5*t*(1.0-t)*(1.0-t))).sub(d.scale(0.5*t*t*(1.0-t)))
+            centers.push(s.point(q.x,q.y,q.z))
+            spans.push(s.scale*(b.w+(c.w-b.w)*t))
+        }
+    }
+    let e=path[last]
+    centers.push(s.point(e.x,e.y,e.z))
+    spans.push(s.scale*e.w)
+    let n=centers.len()-1
+    let u=math.Vec3.X
+    let us:Vec<math.Vec3> = []
+    let vs:Vec<math.Vec3> = []
+    for i in 0..=n {
+        let b=centers[if i==0 {0} else {i-1}]
+        let .Some(axis)=centers[std.num.min(i+1,n)].sub(b).try_normalize() else {return false}
+        if axis.dot(u).abs()>0.99 {u=if axis.y.abs()<0.9 {math.Vec3.Y} else {math.Vec3.Z}}
+        let v=axis.cross(u).normalize_or_zero()
+        u=v.cross(axis)
+        us.push(u)
+        vs.push(v)
+    }
+    let p=Part {name:name.clone(),color}
+    let tint=channels(color)
+    for id in 0..a[0].to_u64() {
+        let phase=id.to_f32()*2.399963+a[3]
+        let radial=std.f32.sqrt((id.to_f32()+0.5)/a[0])
+        let gain=std.f32.sin(phase*7.1)
+        let curl=a[2]*std.f32.TAU*(1.0+0.085*gain)
+        let points:Vec<math.Vec3> = []
+        for j in 0..=n {
+            let t=j.to_f32()/n.to_f32()
+            let (sn,cs)=std.f32.sin_cos(phase+curl*t+0.067*std.f32.sin(9.0*t+phase))
+            let offset=us[j].scale(cs).add(vs[j].scale(sn)).scale(spans[j]*radial)
+            points.push(centers[j].add(offset))
+        }
+        let fiber=Part {name:"",color}
+        u=us[0]
+        for j in 0..=n {
+            let t=j.to_f32()/n.to_f32()
+            let b=points[if j==0 {0} else {j-1}]
+            let .Some(axis)=points[std.num.min(j+1,n)].sub(b).try_normalize() else {return false}
+            if axis.dot(u).abs()>0.99 {u=if axis.y.abs()<0.9 {math.Vec3.Y} else {math.Vec3.Z}}
+            let v=axis.cross(u).normalize_or_zero()
+            u=v.cross(axis)
+            let radius=a[1]*s.scale*(1.0+0.18*gain)*(1.0-0.82*t*t*t)
+            fiber.ring(points[j],u.scale(radius),v.scale(radius),5)
+        }
+        fiber.close(points[0],points[n],5)
+        let first=p.points.len()
+        for i in fiber.indices {p.indices.push(first+i)}
+        let shade=tint.scale(1.0+0.32*gain).min(math.Vec3.splat(255.0))
+        for q in fiber.points {p.points.push(q);p.colors.push(shade)}
+    }
+    s.parts.push(move p)
+    true
+}
+
+

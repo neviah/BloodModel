@@ -49,6 +49,80 @@ priv fn fabric_faces(mut a:[f32],n:u64,first:u64,faces:u64,h:f32) {
     }
 }
 
+// Reuse the face table for a second broad phase. Each stretch edge lives
+// in one midpoint bucket. Expand the query by the largest swept half-span.
+priv fn edge_cell(t:f32,scale:f32,axis:u64) -> u64 {
+    let c=t*scale+if axis==1 {1.0} else {8.0}
+    std.num.max(0.0,std.num.min(15.0,c)).to_u64()
+}
+
+priv fn fabric_edges(mut a:[f32],n:u64,first:u64,links:u64,caps:u64,table:u64,h:f32,frame:u64) {
+    let inv=13.0/h
+    let reach=[0.0f32,0.0,0.0]
+    let size:u64=0
+    // The interactive path rotates a bounded subset of extra edge sweeps.
+    // The default native ABI and offline checks retain exhaustive sweeps.
+    let stride=if frame==0 {1u64} else {1+links/260}
+    let phase=if frame==0 {0u64} else {(frame-1)%stride}
+    for m in 0..links {
+        if m%stride!=phase {continue}
+        let q=first+4*m
+        if a[q+3]<0.5 {continue}
+        size+=1
+        let i=12*a[q].to_u64()
+        let j=12*a[q+1].to_u64()
+        if a[i]==0.0 && a[j]==0.0 {continue}
+        for k in 0..caps {
+            let b=12*(n+2*k)
+            let gap=a[b+10]+std.num.max(a[i+10],a[j+10])
+            sweep(mut a,i,j,b,b+12,b+12,gap,true)
+        }
+    }
+    if a.len()<table+4096+links || size<2 {return}
+    for m in 0..4096 {a[table+m]=0.0}
+    for m in 0..links {
+        if m%stride!=phase {continue}
+        let q=first+4*m
+        if a[q+3]<0.5 {continue}
+        let i=12*a[q].to_u64()
+        let j=12*a[q+1].to_u64()
+        let lo=[0u64,0,0]
+        let hi=[0u64,0,0]
+        let bucket=table
+        let pitch:u64=1
+        for k in 0..3 {
+            let left=std.num.min(low(a,i+k),low(a,j+k))
+            let right=std.num.max(high(a,i+k),high(a,j+k))
+            let gap=reach[k]+std.num.max(a[i+10],a[j+10])
+            lo[k]=edge_cell(left-gap,inv,k)
+            hi[k]=edge_cell(right+gap,inv,k)
+            reach[k]=std.num.max(reach[k],0.5*(right-left)+std.num.max(a[i+10],a[j+10]))
+            bucket+=pitch*edge_cell(0.5*(left+right),inv,k)
+            pitch*=16
+        }
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    let at=a[table+x+16*y+256*z].to_u64()
+                    while at>0 {
+                        let p=first+4*(at-1)
+                        let b=12*a[p].to_u64()
+                        let c=12*a[p+1].to_u64()
+                        // Save the next pointer in a dedicated edge slot.
+                        at=a[table+4096+(at-1)].to_u64()
+                        if i==b || i==c || j==b || j==c {continue}
+                        if a[i]+a[j]+a[b]+a[c]==0.0 {continue}
+                        let gap=0.5*(a[i+10]+a[j+10]+a[b+10]+a[c+10])
+                        sweep(mut a,i,j,b,c,c,gap,false)
+                    }
+                }
+            }
+        }
+        a[table+4096+m]=a[bucket]
+        a[bucket]=(m+1).to_f32()
+    }
+}
+
 @export("bm_fabric")
 pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
     time:f32,wind:f32,reset:u32) -> u32 {
@@ -58,7 +132,9 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
     let rows=n+2*caps.to_u64()
     let edges=rows*12
     let first=edges+links.to_u64()*4
-    if a.len()!=first+3*faces.to_u64()+13824 {return 0}
+    let base=first+3*faces.to_u64()
+    if a.len()!=base+13824 && a.len()!=base+4096+links.to_u64() {return 0}
+    if a.len()<base+13824 {return 0}
     for k in 0..links.to_u64() {
         let j=edges+4*k
         if !(a[j+2]>0.0 && a[j+3]>0.0 && a[j+3]<=1.0) {return 0}
@@ -80,12 +156,13 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
             let target=a[i+q+1]
             let old=a[i+q+4]
             let speed=std.num.max(-h*0.025,std.num.min(h*0.025,old-a[i+q+7]))
-            a[i+7+q]=if reset!=0 {target} else {old}
-            if reset!=0 || a[i]==0.0 {a[i+4+q]=target}
+            a[i+7+q]=if reset==1 {target} else {old}
+            if reset==1 || a[i]==0.0 {a[i+4+q]=target}
             else {a[i+4+q]=old+0.91*speed+force[q]*h*a[i]/3600.0+(target-old)*(0.22-0.16*a[i])}
         }
     }
-    if reset!=0 {return 1}
+    if reset==1 {return 1}
+    let frame=if reset>1 {reset.to_u64()-1} else {0u64}
     for pass in 0..5 {
         for k in 0..links.to_u64() {
             let j=edges+4*k
@@ -102,6 +179,7 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
             }
         }
         if pass==2 {fabric_faces(mut a,n,first,faces.to_u64(),h)}
+        if pass==4 {fabric_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),first+3*faces.to_u64(),h,frame)}
     }
     1
 }
