@@ -1,6 +1,7 @@
 """Independent primitive fixtures for panel.mjs. Run in a fresh background Blender."""
 from pathlib import Path
 import bpy
+import sys
 
 out = Path(__file__).resolve().parents[1] / 'generated' / 'panel-subjects'
 out.mkdir(parents=True, exist_ok=True)
@@ -16,9 +17,14 @@ def part(name, center, radii, color, box=False, tilt=0):
     mat.diffuse_color = [int(color[j:j+2],16)/255 for j in (0,2,4)] + [1]
     obj.data.materials.append(mat)
 
-for name, w, head, reach, block in [
+fixtures = [
     ('scout', .27, .21, .09, False), ('unit', .32, .20, .24, True),
-    ('mage', .24, .29, .38, False), ('porter', .34, .18, .15, False)]:
+    ('mage', .24, .29, .38, False), ('porter', .34, .18, .15, False)]
+if '--extra' in sys.argv:
+    fixtures = [('courier', .25, .215, .20, False),
+                ('dancer', .215, .205, .34, False),
+                ('guard', .295, .195, .19, True)]
+for name, w, head, reach, block in fixtures:
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete()
     part('Body', (0,0,1.06), (w,.18,.41), '154A45',block)
@@ -34,4 +40,13 @@ for name, w, head, reach, block in [
         part('Robe',(0,0,.70),(.37,.25,.43),'3D2343')
     if name in ('porter','scout'):
         part('Pack',(.09 if name=='porter' else 0,.22,1.13),(.26,.146,.286),'593221',True)
+    if name=='courier':
+        part('Satchel',(-.055,.234,1.05),(.182,.117,.21),'582312',True)
+    if name=='dancer':
+        bpy.ops.mesh.primitive_cone_add(vertices=40, radius1=.395, radius2=.22, depth=.46, location=(0,0,.71))
+        bpy.context.object.scale.y=.68
+        bpy.context.object.data.materials.append(bpy.data.materials['154A45'])
+    if name=='guard':
+        for s in (-1,1):
+            part('Pauldron',(.325*s,0,1.39),(.144,.195,.12),'364361')
     bpy.ops.export_scene.gltf(filepath=str(out/(name+'.glb')),export_format='GLB')

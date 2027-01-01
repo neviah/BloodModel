@@ -103,7 +103,7 @@ pub fn from_recipe(pic: image.Image, text: str) -> Option<Scene> needs { std.sys
             let count=p.rows[0][0]
             if !count.is_finite() || count<1.0 || count>512.0 {return .None}
             dense+=count.to_u64()*p.rows.len()*20
-        } else if p.kind=="portrait" {dense+=20000}
+        } else if p.kind=="portrait" {dense+=if p.rows.len()==4 {80000} else {20000}}
         if dense>1800000 {return .None}
         total += p.rows.len()
         if total > 4096 || !p.construct(pic, mut s) {

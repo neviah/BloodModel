@@ -30,6 +30,16 @@ pub fn Scene.sectioned(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> boo
 
 priv fn finish_back(mut design:Recipe,pic:image.Image) {
     let additions:Vec<Piece> = []
+    let rigid=false
+    for p in design.parts {
+        if p.name=="Head" && p.rows.len()>=8 {
+            let width=p.rows[0][3]
+            rigid=width>pic.h.to_f32()*0.05
+            for r in p.rows {
+                if (r[3]-width).abs()>width*0.13 {rigid=false}
+            }
+        }
+    }
     // Estimate pelvis breadth below the sleeve line. Use the central
     // section of each leg to avoid the flared hem and boots.
     let left:f32=1.0e9
@@ -111,7 +121,7 @@ priv fn finish_back(mut design:Recipe,pic:image.Image) {
             }
             row.push(std.num.max(0.4,rear))
         }
-        if skull && cap.len()>2 {
+        if skull && cap.len()>2 && !rigid {
             // Prefer the upper crown to cheek or eye colors.
             let upper:Vec<Vec<f32>> = []
             for k in 0..std.num.max(1,cap.len()/5) {upper.push(cap[k].clone())}
@@ -142,9 +152,36 @@ priv fn finish_back(mut design:Recipe,pic:image.Image) {
             let ry=height*0.13
             additions.push(Piece {kind:"oval",name:"Neck",paint:part.paint.clone(),rows:[[x,bottom,0.0,peak*0.29,ry,peak*0.31]]})
         }
+        // A flat sole with two straight sides suggests a structured boot.
+        // Keep the measured shaft and replace only its cross-section.
+        if (shoe && n>=4 && straight_sole(part.rows)) || (rigid && (skull || torso || leg)) {
+            let rings:Vec<Vec<f32>> = []
+            for row in part.rows {
+                let x=row[0]
+                let y=row[1]
+                let l=x-row[3]
+                let r=x+row[3]
+                let a=if shoe {row[3]*1.08} else if torso {peak*0.57} else {row[3]*0.97}
+                let b=-a
+                let f=if shoe {row[3]*1.95} else {a}
+                let d=std.num.min(a,row[3])*0.12
+                rings.push([r,y,b+d,r,y,f-d,r-d,y,f,l+d,y,f,l,y,f-d,l,y,b+d,l+d,y,b,r-d,y,b])
+            }
+            part.kind="rings"
+            part.rows=move rings
+        }
         design.parts[id]=move part
     }
     for p in additions {design.parts.push(p.clone())}
+}
+
+priv fn straight_sole(rows:Vec<Vec<f32>>) -> bool {
+    if rows.len()<4 {return false}
+    let bottom=rows[rows.len()-1]
+    for r in rows {
+        if (r[0]-bottom[0]).abs()+(r[3]-bottom[3]).abs()>bottom[3]*0.045 {return false}
+    }
+    true
 }
 
 // Seven tapered ribbons follow the local curvature of the posterior scalp.

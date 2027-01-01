@@ -1,7 +1,7 @@
 // Check the portable, unbatched, untextured portrait GLB against the authored guides.
 import {readFileSync as read} from 'node:fs';
 import assert from 'node:assert/strict';
-const [file='generated/rowan.glb',recipe='designs/rowan.json']=process.argv.slice(2);
+const [file='generated/rowan-relief.glb',recipe='designs/rowan.json']=process.argv.slice(2);
 const bytes=read(file),length=bytes.readUInt32LE(12);
 assert.equal(bytes.toString('ascii',0,4),'glTF');
 const gltf=JSON.parse(bytes.subarray(20,20+length));
@@ -22,17 +22,35 @@ for(const part of design.parts){
   const indices=array(p.indices,Uint32Array);
   if(part.kind==='portrait'){
     heads++;
-    assert.equal(pos.length/3,113*160+2);
-    assert.equal(indices.length,113*160*6);
+    const detail=part.rows[3],density=detail?2:1;
+    const rings=112*density+1,sides=160*density;
+    assert.equal(pos.length/3,rings*sides+2);
+    assert.equal(indices.length,rings*sides*6);
+    if(detail&&process.argv.includes('--pbr')){
+      const mat=gltf.materials[p.material];
+      assert(mat.normalTexture&&mat.occlusionTexture&&mat.pbrMetallicRoughness.metallicRoughnessTexture);
+      assert.equal(mat.occlusionTexture.index,mat.pbrMetallicRoughness.metallicRoughnessTexture.index);
+      assert.notEqual(mat.normalTexture.index,mat.occlusionTexture.index);
+      const tangents=array(p.attributes.TANGENT,Float32Array);
+      assert.equal(tangents.length,pos.length/3*4);
+      assert(tangents.every(Number.isFinite));
+    }
     const style=part.rows[2];
     if(style){
       const shift=.0375*style[1]*part.rows[0][3]*design.metres/design.height;
       assert(Math.abs(pos.at(-3)-pos.at(-6)-shift)<1e-6,'Incorrect chin offset');
-      if(style[4]>0){
+      if(style[4]>0||detail){
         const colors=array(p.attributes.COLOR_0,Float32Array);
         assert.equal(colors.length,pos.length);
         assert(colors.every(c=>c>=0&&c<=1));
-        assert(colors[(67*160+26)*3+1]<=colors[1],'Invalid cheek tint');
+        assert(colors[(67*density*sides+26*density)*3+1]<=colors[1],'Invalid cheek tint');
+        if(detail&&part.rows[1][1]===.5&&detail[0]>.75){
+          for(const k of [74,86]){
+            const i=3*(154*sides+k);
+            assert(colors[i+1]<colors[1]*.85,'Missing nostril occlusion');
+            assert(pos[i+2]<pos[i+2-3*sides],'Missing nostril depression');
+          }
+        }
       }
     }
     continue;

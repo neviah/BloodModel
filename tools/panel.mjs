@@ -6,7 +6,7 @@ import {renderCandidate} from './benchmark.mjs';
 const [label,spin,baseline,...subjects]=process.argv.slice(2);
 if (!/^[a-z][a-z0-9_-]{0,35}$/i.test(label??'')||!subjects.length||!existsSync(spin)||!existsSync(baseline))
   throw Error('node tools/panel.mjs NEW_LABEL SPIN_EXE BASELINE_EXE SUBJECT.glb ...');
-const native=process.platform==='win32'?'bin/bloodmodel.exe':'bin/bloodmodel';
+const native=process.env.BLOODMODEL_CANDIDATE||(process.platform==='win32'?'bin/bloodmodel.exe':'bin/bloodmodel');
 const digest=f=>createHash('sha256').update(read(f)).digest('hex');
 const run=(exe,...args)=>execFileSync(exe,args,{windowsHide:true,timeout:180000});
 const folder='generated/'+label;

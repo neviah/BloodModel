@@ -1,0 +1,110 @@
+namespace bloodmodel
+
+// Two shoulders around a persistent, nearly vertical rear edge distinguish
+// a rigid load from a broad torso. All distances are in profile grid cells.
+priv fn load_outline(right:Vec<f32>) -> Vec<u64> {
+    let h=right.len()
+    if h<80 {return []}
+    let pad=h/40
+    for i in (h/6)..(h*41/100) {
+        if right[i]-right[i-pad]<0.052*h.to_f32() {continue}
+        let j=i
+        while j<h*73/100 && (right[j]-right[i]).abs()<0.014*h.to_f32() {j+=1}
+        if j-i<h/7 || j-i>h*39/100 {continue}
+        if right[i]-right[j+pad]<0.05*h.to_f32() {continue}
+        return [i,j]
+    }
+    []
+}
+
+// Estimate width and sideways offset from the rear image. A matching
+// color band must persist at three different heights.
+priv fn pack_rear(sh:Shot,color:u32,start:f32,end:f32) -> Vec<f32> {
+    let g=sh.grid
+    let b=extent(g.mask,g.w)
+    let h=(b[3]-b[1]).to_f32()
+    let mid=(b[0]+b[2]).to_f32()*0.5
+    let sum=0.0f32
+    let width=0.0f32
+    for t in [0.28f32,0.5,0.72] {
+        let y=b[1]+((start+(end-start)*t)*h).to_u64()
+        let l=b[2]
+        let r=b[0]
+        let count:u64=0
+        for x in b[0]..b[2] {
+            if !g.mask[y*g.w+x] {continue}
+            let px=(x.to_f32()-0.5)*g.step
+            let py=(y.to_f32()-0.5)*g.step
+            let c=swatch(sh.photo,std.num.min(sh.photo.w.to_u64()-1,px.to_u64()),std.num.min(sh.photo.h.to_u64()-1,py.to_u64()))
+            if channels(c).sub(channels(color)).length_sq()>1600.0 {continue}
+            l=std.num.min(l,x)
+            r=x+1
+            count+=1
+        }
+        if count==0 || count*4<3*(r-l) {return []}
+        let span=(r-l).to_f32()/h
+        let offset=(mid-(r+l).to_f32()*0.5)/h
+        if span<0.1 || span>0.40 || offset.abs()>0.12 {return []}
+        sum+=offset
+        width+=span
+    }
+    [sum/3.0,width/3.0]
+}
+
+priv fn infer_pack(mut recipe:Recipe,shots:Vec<Shot>) {
+    let g=shots[1].grid
+    let b=extent(g.mask,g.w)
+    let right:Vec<f32> = []
+    for y in b[1]..b[3] {
+        let e=edges(g.mask,g.w,y)
+        if e.y<1.0 {return}
+        right.push(e.x+0.5*e.y)
+    }
+    let interval=load_outline(right)
+    if interval.is_empty() {return}
+    let h=right.len().to_f32()
+    let start=interval[0].to_f32()/h
+    let end=interval[1].to_f32()/h
+    let axis=edges(g.mask,g.w,b[1]+right.len()*72/100).x
+    let rear=(right[interval[0]]-axis)/h
+    if rear<0.115 || rear>0.285 {return}
+    let x=right[interval[0]]-0.035*h
+    let y=b[1]+(interval[0]+interval[1])/2
+    let color=swatch(shots[1].photo,std.num.min(shots[1].photo.w.to_u64()-1,(x*g.step).to_u64()),
+        std.num.min(shots[1].photo.h.to_u64()-1,((y.to_f32()-0.5)*g.step).to_u64()))
+    let front=shots[0].grid
+    let box=extent(front.mask,front.w)
+    let height=(box[3]-box[1]).to_f32()*front.step
+    let cx=((box[0]+box[2]-2).to_f32()*0.5)*front.step
+    let width=(end-start)*0.78
+    if shots.len()==3 {
+        let measured=pack_rear(shots[2],color,start,end)
+        if measured.is_empty() {return}
+        cx+=measured[0]*height
+        width=measured[1]
+    }
+    let rows:Vec<Vec<f32>> = []
+    for j in 0..=20 {
+        let t=j.to_f32()/20.0
+        let sy=(box[1]-1).to_f32()*front.step+(start+(end-start)*t)*height
+        let a=width*height*0.5
+        let z=-rear*height
+        let inner=-0.032*height
+        let d=0.009*height
+        let l=cx-a
+        let r=cx+a
+        rows.push([r,sy,z+d,r,sy,inner-d,r-d,sy,inner,l+d,sy,inner,
+                   l,sy,inner-d,l,sy,z+d,l+d,sy,z,r-d,sy,z])
+    }
+    recipe.parts.push(Piece {name:"Backpack",kind:"rings",paint:[color/65536,(color/256)%256,color%256],rows:move rows})
+}
+
+test "load outline requires both abrupt edges and a stable rear face" {
+    let r:Vec<f32> = Vec.filled(100,80.0)
+    assert load_outline(r).is_empty()
+    for i in 23..53 {r[i]=95.0}
+    let interval=load_outline(r)
+    assert interval.len()==2 && interval[0]==23 && interval[1]==53
+    for i in 53..100 {r[i]=96.0}
+    assert load_outline(r).is_empty()
+}

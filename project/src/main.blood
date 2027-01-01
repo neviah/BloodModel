@@ -71,6 +71,21 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         return 2
     }
     if complete && args[1]!="figure" {return 2}
+    // Inspect the other views before creating geometry. Their cameras can
+    // only be calibrated once the inferred pieces are present.
+    let shots:Vec<Shot> = []
+    if argc==10 && args[1]!="auto" {
+        if !add_shot(mut shots,canvas(pic,1.0),pic,mask_path,stem,0)? {return 2}
+        for axis in 1..3 {
+            if args[4 + axis] == "-" { continue }
+            let other = image.decode(std.sys.Fs.read(args[4 + axis])?, image.Caps { max_pixels: 24000000 })?
+            let path = if args[7 + axis] == "-" { "" } else { args[7 + axis] }
+            let label = if axis == 1 { "$stem.side" } else { "$stem.back" }
+            let .Some(g)=study(other,path,label)? else {return 2}
+            let cam=Camera {axis,scale:1.0,width:0.0,height:0.0}
+            shots.push(Shot {cam,grid:move g,photo:move other,stem:label.clone()})
+        }
+    }
     let scene = match args[1] {
         "auto" => cutout(pic)?,
         "creature" => {
@@ -92,6 +107,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
             if complete {
                 separate_coat(mut recipe,pic,grid)
                 finish_back(mut recipe,pic)
+                if shots.len()>1 && shots[1].cam.axis==1 {
+                    infer_pack(mut recipe,shots)
+                }
             }
             let text=std.json.encode(recipe)
             let .Some(model)=from_recipe(pic,text) else {return 2}
@@ -141,19 +159,14 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         return 2
     }
     let source=canvas(pic,1.0)
-    let shots: Vec<Shot> = []
     if argc == 10 {
         if args[1] == "auto" {
             std.sys.Stdio.eprintln("Use a recipe or Blood design for multiple views and texture baking.")
             return 2
         }
-        if !add_shot(mut shots, scene, pic, mask_path, stem, 0)? { return 2 }
-        for axis in 1..3 {
-            if args[4 + axis] == "-" { continue }
-            let other = image.decode(std.sys.Fs.read(args[4 + axis])?, image.Caps { max_pixels: 24000000 })?
-            let path = if args[7 + axis] == "-" { "" } else { args[7 + axis] }
-            let label = if axis == 1 { "$stem.side" } else { "$stem.back" }
-            if !add_shot(mut shots, scene, other, path, label, axis)? { return 2 }
+        for sh in mut shots {
+            let cam=camera(scene,sh.grid,sh.cam.axis)
+            sh.cam=cam
         }
         let log = solve(mut scene, shots, mode == "fit")
         report_views(scene, shots, log, stem)?

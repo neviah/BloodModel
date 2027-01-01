@@ -6,6 +6,7 @@ Build the development runtime with `.\bloodmodel.cmd -BuildLive -BuildNative` or
 .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Terrain designs\trail.json -Pbr -Game -Batch -Live -Name ridge
 node tools/verify_terrain.mjs
 node tools/verify_fabric_tree.mjs
+node tools/verify_drape.mjs
 node tools/verify_studio.mjs generated/ridge.glb
 ```
 
@@ -25,6 +26,12 @@ Blood's [terrain solver](live/src/terrain.blood) casts three vertical rays benea
 The [fabric solver](live/src/fabric.blood) sweeps structural garment edges against moving capsules and nonadjacent edges. The current viewer tests every structural link each mesh tick. It groups swept bounding boxes in a binary tree, skips separated branches and runs continuous collision checks on nearby pairs. The tree is refitted after body contacts. Pins stay fixed. The regression fixture in `verify_fabric_tree.mjs` puts 260 simultaneous crossings and one free edge in the same tick and checks three different frame numbers.
 
 When `bm_fabric_tree` is exported, reserve exactly `13824 + 14 * links + 7 * caps` scratch floats after the face triples. Include bending links in this count. The last native `bm_fabric` argument accepts 1 to reset, 0 to advance or 2 plus the frame number to advance. Both advance modes use the full tree with this layout. The v0.6.0 layout with `max(13824, 4096 + links)` floats retains its rotating 260-link interactive budget and exhaustive mode 0. Rebuild older viewer pages to enable the tree.
+
+BloodModel v0.8.0 also checks moving cloth faces against pinned points. Before the edge pass, Blood reuses the same memory for a second tree of swept point bounds. Each triangle queries only the branches its movement can reach. This avoids expanding every triangle search by the fastest point in the garment. The solver runs a final body contact pass so edge corrections are less likely to leave a vertex inside a moving limb. The ABI and scratch size are unchanged. Sparse custom topology with fewer than `14 * points + 6` scratch floats retains the older point grid, which skips pinned points.
+
+Run `node tools/verify_drape.mjs path/to/v070/bloodlive.wasm` to reproduce the comparison. A free triangle moves through a fixed pin in one tick. The test measures signed separation at its center and checks that the pin stays fixed. The timing run uses the same Ridge pose, topology, wind and time sequence in both builds. It alternates evaluation order, discards five warm-up ticks and reports the median of 30 updates per build. The measurement excludes rendering.
+
+In one local run the fixed pin changed from 13.36 mm of penetration to 1.55 mm of clearance. With all 930 Ridge vertices, 1,840 faces and 2,760 structural links, median update time fell from 120.48 ms to 40.03 ms. Repeated measurements gave speed ratios from 2.81 to 3.14 under variable load. The benchmark counts each mobile vertex once per measured tick if any capsule overlaps it by more than 0.1 mm including cloth thickness. Six such samples occurred in v0.7.0 and zero with the new solver. This is a fixed-pose test. A skirt can still bunch during a walking gust.
 
 The solver uses a single edge pass. A correction can create another contact outside the precomputed boxes. Degenerate, initially overlapping, extremely fast or densely stacked garments can still intersect. Dense cloth is CPU intensive and can slow playback. Mesh collisions run at full resolution only when mesh cloth is enabled. Engine bridges must explicitly call the runtime to use these features.
 

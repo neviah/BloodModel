@@ -1,5 +1,28 @@
 namespace bloodmodel
 
+test "portrait relief includes bilateral recessed nostrils and pigment" {
+    let s=canvas(sample_image(true),1.0)
+    let rows:Vec<Vec<f32>> = [[12.0,2.0,0.0,14.0,20.0,18.0],[0.41,0.5,1.0,1.0,1.0,1.0],[0.0,0.0,0.0,0.0,0.0],[1.0,0.7,0.8,0.5,0.9]]
+    assert s.portrait("Head",0xcc8855,rows)
+    let p=s.parts[0]
+    assert p.valid() && p.points.len()==225*320+2
+    for k in [74u64,86] {
+        let i=154*320+k
+        assert p.points[i].z<p.points[i-320].z
+        assert p.colors[i].y<p.colors[0].y*0.8
+    }
+    rows[3][1]=1.01
+    assert !s.portrait("Head",0xcc8855,rows)
+}
+
+test "pore depth wraps over the 96 pixel skin tile" {
+    for i in 0..96 {
+        let x=i.to_f32()
+        assert (pore_height(x,2.0)-pore_height(x-96.0,98.0)).abs()<0.0001
+    }
+    assert pore_height(2.0,2.0)<0.0
+}
+
 test "portrait asymmetry shifts the chin and tints the cheeks" {
     let s=canvas(sample_image(true),1.0)
     assert s.portrait("Head",0xcc8855,[[12.0,2.0,0.0,14.0,20.0,18.0],[0.41,0.5,1.0,1.0,1.0,1.0],[0.7,0.6,-0.4,0.8,1.0]])

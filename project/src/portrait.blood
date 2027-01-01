@@ -10,14 +10,22 @@ priv fn facial_field(x:f32,y:f32,rx:f32,ry:f32) -> f32 {
 // Coordinates are normalized by half-width (X) and crown-to-chin length (Y).
 // The second row controls eye positions and projection of individual planes.
 pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
-    if (rows.len()!=2 && rows.len()!=3) || rows[0].len()!=6 || rows[1].len()!=6 {return false}
+    if rows.len()<2 || rows.len()>4 || rows[0].len()!=6 || rows[1].len()!=6 {return false}
     let shape:Vec<f32> = [0.0,0.0,0.0,0.0,0.0]
-    if rows.len()==3 {
+    if rows.len()>=3 {
         if rows[2].len()!=5 {return false}
         for i in 0..5 {
             let v=rows[2][i]
             if v.abs()>1.0 || (i>=3 && v<0.0) {return false}
             shape[i]=v
+        }
+    }
+    let detail:Vec<f32> = [0.0,0.0,0.0,0.0,0.0]
+    if rows.len()==4 {
+        if rows[3].len()!=5 {return false}
+        for i in 0..5 {
+            if rows[3][i]<0.0 || rows[3][i]>1.0 {return false}
+            detail[i]=rows[3][i]
         }
     }
     for r in rows {for v in r {if !v.is_finite() || v.abs()>100000.0 {return false}}}
@@ -28,9 +36,12 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
     for j in 2..6 {if a[j]<0.0 || a[j]>1.8 {return false}}
     let p=Part {name:name.clone(),color}
     let tint=channels(color)
-    let n:u64=160
-    for j in 0..=112 {
-        let t=0.001+0.998*j.to_f32()/112.0
+    let density:u64=if rows.len()==4 {2} else {1}
+    let n=160*density
+    let steps=112*density
+    let tinted=shape[4]>0.0 || rows.len()==4
+    for j in 0..=steps {
+        let t=0.001+0.998*j.to_f32()/steps.to_f32()
         let dome=std.f32.sqrt(4.0*t*(1.0-t))
         let jaw=smooth_unit((t-0.63)/0.37)
         let width=dome*(1.0-0.14*jaw+0.19*shape[0]*smooth_unit((t-0.72)/0.21))
@@ -68,12 +79,31 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
                 relief+=0.052*facial_field(x,t-0.771,0.52,0.116)
                 relief-=0.028*facial_field(x,t-0.848,0.32,0.064)
                 relief+=0.062*a[5]*facial_field(x,t-0.909,0.4,0.092)
+                if rows.len()==4 {
+                    // Recess the nostril openings under a raised alar rim.
+                    let pit=facial_field(u-0.107,y-0.186+0.05*(u-0.107),0.068,0.018)
+                    relief+=detail[0]*(0.060*facial_field(x,y-0.189,0.073,0.047)
+                        +0.040*facial_field(u-0.158,y-0.176,0.105,0.043)-0.056*pit)
+                    // Curve the paired philtrum ridges toward the Cupid's bow.
+                    relief+=detail[1]*(0.020*facial_field(u-0.063-0.33*(t-0.73),t-0.73,0.065,0.052)-
+                        0.009*facial_field(x,t-0.728,0.054,0.040)-
+                        0.018*facial_field(u-0.305,t-0.769,0.081,0.048))
+                    let orbit=facial_field(eye,y,0.345,0.071)
+                    relief+=detail[2]*(0.025*facial_field(eye-0.033,y-0.047+0.06*eye,0.306,0.042)-
+                        0.016*facial_field(eye,y+0.04+0.035*eye-0.29*eye*eye,0.278,0.021))
+                    // Vary pigmentation in source coordinates (no view or frame dependence).
+                    let noise=std.f32.sin(123.0*x+std.f32.sin(t*391.0))*std.f32.sin(492.0*t+3.1*std.f32.sin(x*93.0))
+                    let spots=detail[3]*smooth_unit((noise-0.61)/0.35)*facial_field(x,y-0.106,1.23,0.115)
+                    let shadow=detail[4]*orbit
+                    pigment=math.Vec3.new(pigment.x*(1.0-0.17*shadow),pigment.y*(1.0-0.26*shadow),pigment.z*(1.0-0.14*shadow))
+                    pigment=pigment.scale(1.0-0.47*spots-0.68*pit*detail[0])
+                }
                 z+=smooth_unit(sn*3.0)*relief
             }
             let lower=smooth_unit((t-0.71)/0.29)
             let skull_y=t-0.14*lower*(1.0-sn)*dome
             p.points.push(s.point(frame[0]+frame[3]*0.5*(x+shift),frame[1]+frame[4]*skull_y,frame[2]+frame[5]*0.5*z))
-            if shape[4]>0.0 {p.colors.push(pigment)}
+            if tinted {p.colors.push(pigment)}
             if j>0 {
                 let i=j*n+k
                 let b=j*n+(k+1)%n
@@ -84,7 +114,7 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
     let start=s.point(frame[0],frame[1],frame[2]-0.035*frame[5])
     let end=s.point(frame[0]+0.0375*frame[3]*shape[1],frame[1]+frame[4],frame[2]+0.245*frame[5])
     p.close(start,end,n)
-    if shape[4]>0.0 {p.colors.push(tint);p.colors.push(tint)}
+    if tinted {p.colors.push(tint);p.colors.push(tint)}
     s.parts.push(move p)
     true
 }

@@ -4,27 +4,40 @@ Use an original clothed adult bust to inspect a camera-facing head in four views
 
 ```powershell
 node designs/rowan.mjs
-.\bloodmodel.cmd references\canvas.png -Recipe designs\rowan.json -Pbr -Studio -Name rowan-next
-node tools/verify_portrait.mjs generated/rowan-next.glb designs/rowan.json
+.\bloodmodel.cmd references\canvas.png -Recipe designs\rowan.json -Pbr -Studio -Name rowan-relief
+node tools/verify_portrait.mjs generated/rowan-relief.glb designs/rowan.json --pbr
 ```
 
 The JSON recipe is included so the first command is only needed after editing the script. Omit `-Studio` when Blender is unavailable. Open the GLB for standard material maps, the PNG for shape inspection and the optional studio PNG for a Cycles lighting study. The optional Node.js check verifies that every strand in the GLB has its own closed topology. Use an unbatched export without camera textures for this check.
 
 ## Anatomical planes
 
-The `portrait` primitive builds a closed head in Blood. It uses a skull and jaw profile, orbital recesses, a brow ridge, cheekbones, a nasal bridge, alae, a tip, philtrum, mouth plane and chin. It accepts two required rows and an optional third row in the development build after v0.6.0.
+The `portrait` primitive builds a closed head in Blood. It uses a skull and jaw profile, orbital recesses, a brow ridge, cheekbones, a nasal bridge, alae, a tip, philtrum, mouth plane and chin. It accepts two required rows and up to two additional rows. The fourth requires a development build after v0.7.0.
 
 ```json
 {"name":"Head","kind":"portrait","paint":[201,137,105],"rows":[
   [500,90,0,410,600,500],
-  [0.41,0.5,1,1,1,1],
-  [0.85,0.24,-0.5,0.56,0.84]
+  [0.41,0.5,0.8,0.83,0.62,0.65],
+  [0.67,0.1,-0.4,0.51,0.68],
+  [0.82,0.61,0.56,0.34,0.72]
 ]}
 ```
 
 The first row gives centre X, crown Y, centre Z, full width, height and depth in source pixels. Positive Z points forward. The second row gives the ratio of eye spacing to head width (0.26–0.56), eye height from the crown divided by head height (0.40–0.59), followed by controls for orbital relief, cheeks, nose and chin (0–1.8 each). The controls describe anatomical priors. Place separate eyes, eyelids, lips, ears, hair and clothing from measured landmarks. The Rowan script demonstrates positioning attachments on a particular head. Adjust its attachment coordinates when changing the head parameters.
 
 The optional third row adjusts the jaw width, chin offset and cheekbone asymmetry from −1 to +1. Positive values widen the jaw, move the chin to image right and increase the projection of the cheek on image right, respectively. The fourth value controls the depth of tear troughs and folds beside the mouth. The fifth warms the cheeks and nose through vertex colors. Both range from 0 to 1. Omitting this row sets all five values to zero.
+
+## Fine relief
+
+The optional fourth row makes a denser 72,002-vertex head. It sets five controls between 0 and 1, in this order.
+
+1. Nasal openings and the curved rims around them. The mesh stays closed, with recessed, shaded nostrils.
+2. Paired ridges above the upper lip and depressions at the mouth corners.
+3. Upper and lower orbital folds.
+4. Fixed, irregular freckling across the cheeks and nose.
+5. Darker pigmentation around the eyes.
+
+Omit the fourth row to retain the original 18,082-vertex head. For glTF shading, use `-Pbr`. Blood adds tileable pore normals and spatial roughness variation to skin and eyelid surfaces. The maps use rest-space coordinates. The studio render adds subsurface shading through Blender. The glTF uses ordinary roughness, color, normal and occlusion channels. The example uses separate wet eye layers, tear ducts, curled lashes, iris rings and slightly glossy lips. The example still uses manually positioned features. Its anatomy and pigmentation are estimates.
 
 ## Groom guides
 

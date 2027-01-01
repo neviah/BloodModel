@@ -90,6 +90,17 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         let narrow=(upper.r-upper.l+lower.r-lower.l)*0.5/(a.b-a.a)
         if narrow>best {best=narrow;neck=i}
     }
+    // On rigid figures the outline can widen directly from a flat head
+    // into the shoulders. A narrow waist is a misleading neck landmark.
+    let rigid=false
+    let cap_width=spans[0].r-spans[0].l
+    if cap_width>0.12*h && cap_width<0.38*h {
+        for i in 1..std.num.min(hip-3,n/3) {
+            let w=spans[i].r-spans[i].l
+            if i>=n/7 && w>cap_width*1.42 {neck=i-1;rigid=true;break}
+            if spans[i].split || (w-cap_width).abs()>0.13*cap_width {break}
+        }
+    }
     // Pronounced head-to-neck transition, including flanking hair.
     let head:Vec<Vec<f32>> = []
     let top:Vec<Vec<f32>> = []
@@ -98,6 +109,24 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
     let chest=std.num.min(h*0.19,base)
     let hem=std.num.max(neck+3,hip)
     let wrist=std.num.max(neck+2,hem-1)
+    // Three persistent runs across a wide pose give direct arm and torso
+    // boundaries. End each arm where its run vanishes, independently of
+    // the skirt length. Restrict this to continuous, bilateral evidence.
+    let run:u64=0
+    let first:u64=0
+    let last:u64=0
+    let longest:u64=0
+    for i in (neck+1)..std.num.min(hem,n*74/100) {
+        let a=spans[i]
+        if a.split || a.a-a.l<h*0.025 || a.r-a.b<h*0.025 || a.b-a.a<h*0.065 {
+            run=0
+            continue
+        }
+        run+=1
+        if run>longest {first=i+1-run;last=i;longest=run}
+    }
+    let spread=spans.len()==info.strips.len() && longest>=n/7 && last>n/2 && spans[last].r-spans[last].l>h*0.48 &&
+        first<neck+n/4 && spans[last+1].r-spans[last+1].l<0.85*(spans[last].r-spans[last].l)
     let crown:u64=0
     while crown<neck && spans[crown].split {crown+=1}
     if crown+1>=neck {return .None}
@@ -108,7 +137,7 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         if a.split {continue}
         let t=(a.y-spans[crown].y)/skull
         let round=std.f32.sqrt(0.035+3.86*t*(1.0-t))
-        let profile=if crown>0 && t<0.34 || t>0.84 {skull*(0.09+0.54*round)} else {h}
+        let profile=if !rigid && ((crown>0 && t<0.34) || t>0.84) {skull*(0.09+0.54*round)} else {h}
         let center=(a.a+a.b)*0.5
         cross_row(mut head,a.y,std.num.max(a.l,center-profile),std.num.min(a.r,center+profile),
             radius*round,0.03*skull*t)
@@ -119,7 +148,13 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         let q=(i+1-neck).to_f32()/(hem-neck+1).to_f32()
         let span=chest*(0.87+0.13*q)
         let dome=std.f32.sqrt(0.40+2.4*q*(1.0-q))
-        cross_row(mut body,a.y,std.num.max(a.l,mid-span),std.num.min(a.r,mid+span),chest*0.72*dome,0.0)
+        if spread && i>=first && i<=last {
+            cross_row(mut body,a.y,a.a,a.b,h*0.125,0.0)
+        } else if spread && i>last {
+            cross_row(mut body,a.y,a.l,a.r,h*0.125,0.0)
+        } else {
+            cross_row(mut body,a.y,std.num.max(a.l,mid-span),std.num.min(a.r,mid+span),chest*0.72*dome,0.0)
+        }
         if i+2<hem && !a.split && (a.a-a.l>0.018*h || a.r-a.b>0.018*h) {wrist=i+1}
     }
     inferred_piece(mut design,pic,"Head",head)
@@ -150,6 +185,7 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         let start=neck-(neck-crown)/4
         let shoulder=neck
         for i in start..(neck+(hem-neck)*2/5) {
+            if spread {break}
             let a=spans[i]
             let gap=if side==0 {a.a-a.l} else {a.r-a.b}
             if i>neck && (a.split || gap<0.012*h) {break}
@@ -161,10 +197,36 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         if shoulder>=neck+2 {
             inferred_piece(mut design,pic,"Side tail$suffix",strand)
         } else {shoulder=neck}
-        let end=std.num.max(hem-2,wrist)
+        let end=if spread {last} else {std.num.max(hem-2,wrist)}
+        // A final scan through the hip must not pull a detached hand
+        // across empty space. Stop at a sustained gap's last visible pixel.
+        if !spread && end>shoulder+3 {
+            for i in (end-2)..(end+1) {
+                let a=spans[i-1]
+                let b=spans[i]
+                let gap=if side==0 {a.a-a.l} else {a.r-a.b}
+                let drop=if side==0 {b.l-a.l} else {a.r-b.r}
+                if !a.split && gap>0.038*h && drop>0.04*h {end=i-1;break}
+            }
+        }
         let split=std.num.max(neck+1,end-(end-neck)/5-1)
         for i in shoulder..(end+1) {
             let a=spans[i]
+            if spread && i>=first {
+                // Take the outermost connected interval, excluding the
+                // clear gap to the central garment.
+                let strip=info.strips[i]
+                if strip.len()>=10 {
+                    let k=if side==0 {1u64} else {strip.len()-3}
+                    let l=strip[k].to_f32()
+                    let r=strip[k+1].to_f32()
+                    if r-l>=h*0.009 && r-l<h*0.16 {
+                        if i<=split {cross_row(mut arms,a.y,l,r,h*0.061,0.0)}
+                        if i>=split {cross_row(mut hands,a.y,l,r,h*0.053,0.0)}
+                        continue
+                    }
+                }
+            }
             let outer=if side==0 {mid-a.l} else {a.r-mid}
             let mirror=if side==0 {a.r-mid} else {mid-a.l}
             let span=std.num.min(outer,std.num.max(chest*1.23,mirror+0.01*h))
@@ -186,6 +248,15 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         inferred_piece(mut design,pic,"Sleeve$suffix",arms)
         inferred_piece(mut design,pic,"Hand$suffix",hands)
         let boot=hip+(n-hip)*2/3
+        let bottom=spans[n-1]
+        let seam=n-1
+        while seam>hip+2 {
+            let a=spans[seam-1]
+            if !a.split || (a.l-bottom.l).abs()+(a.r-bottom.r).abs()+
+                (a.a-bottom.a).abs()+(a.b-bottom.b).abs()>0.005*h {break}
+            seam-=1
+        }
+        if n-seam>=5 && n-seam<=n/6 {boot=seam}
         for i in (hip-1)..n {
             let a=spans[i]
             let left=if side==0 {a.l} else if a.split {a.b} else {mid}

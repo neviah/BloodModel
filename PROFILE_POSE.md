@@ -24,4 +24,4 @@ node tools/verify_profiles.mjs anatomy-basics
 node tools/verify_profile_pose.mjs anatomy-poses
 ```
 
-The first tests a swimming form and two, three and four pairs of legs. The second tests bent legs with and without a dorsal peak. BloodModel v0.7.0 also tests Pip. It follows each side of a peak down to a local valley so a tall ear in front of the wing no longer hides the wing base. Pip gains six wing joints and a Flap clip. His mirrored profile texture still stretches over the muzzle. Review the resulting PNGs as well. Synthetic tests verify behavior on these shapes and cannot establish general recognition accuracy.
+The first tests a swimming form and two, three and four pairs of legs. The second tests bent legs with and without a dorsal peak. BloodModel v0.8.0 also tests Pip. It follows each side of a peak down to a local valley so a tall ear in front of the wing no longer hides the wing base. Pip gains six wing joints and a Flap clip. His mirrored profile texture still stretches over the muzzle. Review the resulting PNGs as well. Synthetic tests verify behavior on these shapes and cannot establish general recognition accuracy.

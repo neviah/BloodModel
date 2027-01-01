@@ -139,6 +139,53 @@ priv fn intersects(a:[f32],i:u64,j:u64) -> bool {
     a[i+2]<=a[j+5] && a[j+2]<=a[i+5]
 }
 
+priv fn refit_boxes(mut a:[f32],table:u64,count:u64) {
+    let node=count
+    while node>1 {
+        node-=1
+        let p=table+7*node
+        let left=table+14*node
+        for k in 0..3 {
+            a[p+k]=std.num.min(a[left+k],a[left+k+7])
+            a[p+k+3]=std.num.max(a[left+k+3],a[left+k+10])
+        }
+    }
+}
+
+// Use the edge scratch before it is needed by the final constraint pass.
+// A fast point expands only its own swept box, not every triangle query.
+priv fn tree_faces(mut a:[f32],n:u64,first:u64,faces:u64,table:u64) {
+    let p=table+14*n
+    for k in 0..n {
+        let i=k*12
+        edge_box(mut a,table+7*(n+k),i,i,1.55*a[i+10])
+    }
+    refit_boxes(mut a,table,n)
+    for k in 0..faces {
+        let j=first+3*k
+        let b=12*a[j].to_u64()
+        let c=12*a[j+1].to_u64()
+        let d=12*a[j+2].to_u64()
+        for axis in 0..3 {
+            a[p+axis]=std.num.min(low(a,b+axis),std.num.min(low(a,c+axis),low(a,d+axis)))
+            a[p+axis+3]=std.num.max(high(a,b+axis),std.num.max(high(a,c+axis),high(a,d+axis)))
+        }
+        let at:u64=1
+        while at>0 {
+            if intersects(a,p,table+7*at) {
+                if at<n {at*=2
+                    continue}
+                let i=(at-n)*12
+                if i!=b && i!=c && i!=d && a[i]+a[b]+a[c]+a[d]>0.0 {
+                    sweep(mut a,i,i,b,c,d,1.55*a[i+10],false)
+                }
+            }
+            while at%2==1 {at/=2}
+            if at>0 {at+=1}
+        }
+    }
+}
+
 priv fn all_edges(mut a:[f32],n:u64,first:u64,links:u64,caps:u64,table:u64) {
     let count:u64=0
     for m in 0..links {if a[first+4*m+3]>=0.5 {count+=1}}
@@ -176,16 +223,7 @@ priv fn all_edges(mut a:[f32],n:u64,first:u64,links:u64,caps:u64,table:u64) {
         let j=12*a[q+1].to_u64()
         edge_box(mut a,p,i,j,std.num.max(a[i+10],a[j+10]))
     }
-    let node=count
-    while node>1 {
-        node-=1
-        let p=table+7*node
-        let left=table+14*node
-        for k in 0..3 {
-            a[p+k]=std.num.min(a[left+k],a[left+k+7])
-            a[p+k+3]=std.num.max(a[left+k+3],a[left+k+10])
-        }
-    }
+    refit_boxes(mut a,table,count)
     for m in count..(2*count) {
         let p=table+7*m
         let q=first+4*a[p+6].to_u64()
@@ -271,9 +309,23 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
                 capsule_contact(mut a,i,b,b+12,radius)
             }
         }
-        if pass==2 {fabric_faces(mut a,n,first,faces.to_u64(),h)}
+        if pass==2 && faces>0 {
+            if tree && a.len()>=base+14*n+6 {tree_faces(mut a,n,first,faces.to_u64(),base)}
+            else {fabric_faces(mut a,n,first,faces.to_u64(),h)}
+        }
         if pass==4 {
-            if tree {all_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),base)}
+            if tree {
+                all_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),base)
+                // A self-contact impulse may have pushed a seam into the body.
+                for k in 0..n {
+                    let i=12*k
+                    if a[i]==0.0 {continue}
+                    for j in 0..caps.to_u64() {
+                        let b=12*(n+2*j)
+                        capsule_contact(mut a,i,b,b+12,a[b+10])
+                    }
+                }
+            }
             else {fabric_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),base,h,frame)}
         }
     }

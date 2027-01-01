@@ -10,7 +10,7 @@ pub struct Finish {
 
 priv fn finish_kind(p: Part) -> u64 {
     let n = p.name
-    for word in ["Head","Skin","Cheek","Neck","Nose","Finger","Thumb","Hand","Ear","Face"] {
+    for word in ["Head","Skin","Cheek","Neck","Nose","Finger","Thumb","Hand","Ear","Face","Eye upper lid","Eye lower lid"] {
         if n.starts_with(word) { return 1 }
     }
     for word in ["Hair","Side tail","Side layer","Side fringe","Back lock","Ponytail","Braid","Fringe"] {
@@ -23,6 +23,21 @@ priv fn finish_kind(p: Part) -> u64 {
     0
 }
 
+// A pore lies inside each four-pixel cell. The center jitter and support
+// keep its edge flat at the cell boundary. Wrap cell indices across tiles.
+priv fn pore_height(x:f32,y:f32) -> f32 {
+    let i=(x*0.25).floor()
+    let j=(y*0.25).floor()
+    let a=i-24.0*(i/24.0).floor()
+    let b=j-24.0*(j/24.0).floor()
+    let key=a*31.71+b*13.79+a*b*1.137
+    let dx=x-4.0*i-2.0-0.64*std.f32.sin(key)
+    let dy=y-4.0*j-2.0-0.64*std.f32.cos(3.23*key)
+    let radius=1.14+0.19*std.f32.cos(1.57*key)
+    let f=std.num.max(0.0,1.0-(dx*dx+dy*dy)/(radius*radius))
+    -(0.145+0.06*std.f32.sin(4.71*key))*f*f
+}
+
 priv fn relief_height(kind:u64, x:f32, y:f32) -> f32 {
     let u=x*std.f32.TAU/96.0
     let v=y*std.f32.TAU/96.0
@@ -30,7 +45,7 @@ priv fn relief_height(kind:u64, x:f32, y:f32) -> f32 {
         // Low-amplitude, irregular skin pores.
         let a=std.f32.sin(17.0*u+11.0*v+2.0*std.f32.sin(7.0*v))
         let b=std.f32.sin(19.0*v-9.0*u+std.f32.sin(12.0*u))
-        return 0.055*(a*b+0.38*std.f32.cos(27.0*v+21.0*u))
+        return pore_height(x,y)+0.045*(a*b+0.38*std.f32.cos(27.0*v+21.0*u))
     }
     if kind==2 { return 0.105*std.f32.sin(19.0*u+1.4*std.f32.sin(v))+0.035*std.f32.cos(31.0*u+2.0*v) }
     if kind==3 {
@@ -60,6 +75,10 @@ priv fn finish_images(kind:u64) -> Finish fails { image.Error } {
             normal.pixels[k+2]=unorm(n.z*0.5+0.5)
             orm.pixels[k]=unorm(0.97+0.22*h)
             orm.pixels[k+1]=unorm(0.90-0.48*h)
+            if kind==1 {
+                let sheen=std.f32.sin((x+2.0*y)*std.f32.TAU/96.0)*std.f32.cos((3.0*x-y)*std.f32.TAU/96.0)
+                orm.pixels[k+1]=unorm(0.86+0.085*sheen-0.63*h)
+            }
         }
     }
     Finish {kind,relief:image.png_encode(normal)?,orm:image.png_encode(orm)?}
