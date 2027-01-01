@@ -6,11 +6,11 @@
 main{position:relative;height:100dvh;overflow:hidden;background:radial-gradient(ellipse at 45% 30%,#fff 0%,#edf1f9 55%,#cfdae9 100%);color:#24334c}
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
 #shadow{position:absolute;left:50%;transform:translate(-50%,-48%);height:5%;width:45%;background:radial-gradient(ellipse,#29365942,transparent 67%)}
-aside{padding:26px 24px 18px;display:flex;flex-direction:column;gap:22px;background:linear-gradient(145deg,#202938,#141a24 60%);box-shadow:0 0 20px #13234122;z-index:2}
+aside{padding:26px 24px 18px;display:flex;flex-direction:column;gap:14px;background:linear-gradient(145deg,#202938,#141a24 60%);box-shadow:0 0 20px #13234122;z-index:2}
 header,.between,.buttons,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
 header{font-weight:680;letter-spacing:-.6px;font-size:21px}header span{font:600 11px system-ui;letter-spacing:1px;border:1px solid #59697f;border-radius:6px;padding:4px 7px;color:#ccd6ed}
 b{font-weight:600}h2,footer{font:650 11px system-ui;text-transform:uppercase;letter-spacing:1.5px;color:#98acc8;margin:0}
-section{display:grid;gap:14px;border-top:1px solid #364050;padding-top:20px}
+section{display:grid;gap:10px;border-top:1px solid #364050;padding-top:14px}
 button,select{border-radius:9px;border:1px solid #46516a;background:#293347;color:#f8faff;padding:10px 12px;font:600 14px system-ui;cursor:pointer;flex:1}
 button:hover,select:hover{background:#34425b}button:disabled,input:disabled{opacity:.45;cursor:default}button[aria-pressed=true],#gust{background:#91e3dd;border-color:#91e3dd;color:#0d3238}
 #gust:hover{background:#b7f7ee}select{width:100%}input{accent-color:#91e3dd;cursor:pointer}input[type=range]{width:100%;margin:7px 0 0}input[type=checkbox]{width:18px;height:18px;margin:0}
@@ -23,7 +23,7 @@ output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font
 </style></head>
 <body>
 <main>
- <div id="shadow"></div><canvas aria-label="Interactive 3D character. Drag to orbit and scroll to zoom."></canvas>
+ <canvas id="trail" aria-hidden="true"></canvas><div id="shadow"></div><canvas id="stage" aria-label="Interactive 3D character. Drag to orbit and scroll to zoom."></canvas>
  <div class="stamp" id="status">Loading Blood</div><div class="assist">Drag to orbit · Scroll to zoom · Space to pause</div><div id="message" role="alert"></div>
 </main>
 <aside>
@@ -38,9 +38,11 @@ output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font
  <label class="between"><b>Live hair &amp; cloth</b><input id="live" type="checkbox" checked></label>
  <label><span class="between">Crosswind <output id="air"></output></span><input id="wind" type="range" min="-10" max="10" step=".1" value="1.6"></label>
  <label><span class="between">Stiffness <output id="tension"></output></span><input id="stiffness" type="range" min=".35" max="2" step=".05" value="1"></label>
+ <label class="between" id="fabricRow">Mesh cloth · full level<input id="fabric" type="checkbox" checked></label>
  <button id="gust">Send a gust</button>
 </section>
 <section>
+ <select id="quality" aria-label="Geometry level"><option value="-1">Auto distance</option><option value="0">Full</option><option value="1">Game</option><option value="2">Distance</option></select>
  <label class="between"><b>Toon shading &amp; ink</b><input id="toon" type="checkbox" checked></label>
  <div class="buttons"><button id="body" aria-pressed="true">Full body</button><button id="face" aria-pressed="false">Eyes</button></div>
  <label class="between"><b>Eye reflections</b><input id="eyes" type="checkbox" checked></label>
@@ -50,18 +52,40 @@ output,footer,.stamp{font-variant-numeric:tabular-nums}output{color:#a9efe9;font
 </aside>
 <script type="module">
 /* CORE */
+/* LEVELS */
+/* FABRIC */
 /* RENDER */
 const $=id=>document.getElementById(id);
-const canvas=document.querySelector('canvas');
+const canvas=$('stage');
 const decode=base64=>Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
 function report(error){
   $('message').style.display='block';$('message').textContent=error.message;
   $('status').textContent='Preview unavailable';console.error(error);
 }
 try {
-  const model=createLive(decode('BLOODMODEL_GLB'),decode('BLOODMODEL_WASM'));
-  const {camera,draw,eyeCount}=await renderer(canvas,model);
+  const wasm=decode('BLOODMODEL_WASM'),model=createLive(decode('BLOODMODEL_GLB'),wasm);
+  const extra=BLOODMODEL_LEVELS;
+  model.fabric=denseCloth(model,wasm);
+  const views=[await renderer(canvas,model)];
+  for(const source of extra){
+    const {meshes,maps,atlas}=parseModel(decode(source));
+    const level=Object.assign(Object.create(model),{meshes,maps,atlas,fabric:null});
+    views.push(await renderer(canvas,level));
+  }
+  const {camera,eyeCount}=views[0];
   const o=model.options;
+  let level=0;
+  $('quality').hidden=!extra.length;
+  $('fabricRow').style.display=model.fabric?'':'none';
+  o.onMeshStep=(t,wind,reset)=>{if(o.dense)model.fabric.step(t,wind,reset)};
+  function updateLevel(){
+    const manual=+$('quality').value;
+    level=!extra.length?0:manual>=0?manual:camera.face?0:selectLevel(level,camera.zoom);
+    $('fabric').disabled=!o.live||level!==0;
+    const dense=!!model.fabric&&$('fabric').checked&&!$('fabric').disabled;
+    if(dense&&!o.dense)model.fabric.step(0,0,true);
+    o.dense=dense;
+  }
   for(const [i,clip] of model.clips.entries()) $('clips').add(new Option(clip.name,i));
   const wav='BLOODMODEL_SPEECH';
   const audio=wav?new Audio('data:audio/wav;base64,'+wav):null;
@@ -115,16 +139,21 @@ try {
     camera.pitch=Math.max(-1.15,Math.min(1.15,camera.pitch+(e.clientY-drag[1])*.007));
     drag=[e.clientX,e.clientY];
   };
-  canvas.onwheel=e=>{e.preventDefault();camera.zoom=Math.min(4,Math.max(.48,camera.zoom*Math.exp(-e.deltaY*.001)))};
+  canvas.onwheel=e=>{e.preventDefault();camera.zoom=Math.min(4,Math.max(.16,camera.zoom*Math.exp(-e.deltaY*.001)))};
   window.onkeydown=e=>{
     if(e.code==='Space'&&e.target===document.body){e.preventDefault();$('play').click()}
   };
   let prev;
   function tick(now){
     try {
+      updateLevel();
       model.advance(prev===undefined?0:(now-prev)/1000,speaking()?audio.currentTime:undefined);prev=now;
-      $('shadow').style.top=(draw()*100)+'%';
-      const label=model.clip.name+'  ·  '+(o.live?'Live physics':'Baked motion');
+      const view=views[level];
+      Object.assign(view.camera,camera);
+      $('shadow').style.top=(view.draw()*100)+'%';
+      drawTrail($('trail'),model,view.camera);
+      $('stats').textContent=view.triangles.toLocaleString()+' tris'+(o.dense?' · '+model.fabric.n+' cloth':'');
+      const label=[model.clip.name,o.live?'Live physics':'Baked motion',['Full','Game','Distance'][level],o.toon?'Toon':'PBR'].join('  ·  ');
       if($('status').textContent!==label) $('status').textContent=label;
       requestAnimationFrame(tick);
     } catch(error){report(error)}

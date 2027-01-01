@@ -32,6 +32,8 @@ priv fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
     let .Some(color) = part.tint(pic) else { return false }
     let n = part.rows.len()
     if part.name.is_empty() || n == 0 || n > 128 { return false }
+    if part.kind == "organic" { return s.organic(part.name, color, part.rows) }
+    if part.kind == "section" {return s.sectioned(part.name,color,part.rows)}
     if part.kind == "shell" || part.kind == "patch" {
         let cloth = part.kind == "patch"
         let grid = spline_grid(part.rows, cloth)

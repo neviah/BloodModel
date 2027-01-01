@@ -2,6 +2,12 @@
 
 When the user supplies just a picture in this project, treat it as a request for a detailed static 3D model. Use the user’s actual subject and return a GLB, an inspected four-view PNG, editable source and the rebuild command. Do the measurement, coding, export and review yourself. Honor any more specific request. Keep the inputs private and create files only inside this folder. The engine works offline.
 
+## Development tools
+
+Read [STUDIO.md](STUDIO.md) for estimated rear geometry, left-facing creature profiles, terrain clips, vertex cloth, material rendering and automatic geometry switching. Use `-Infer figure -Complete` for front-facing humanoid drafts and `-Infer creature` only for an isolated left-facing side view. Inspect inferred landmarks and the unseen side. Keep unbatched editable parts. A profile score measures only the supplied side. Run `node tools/verify_studio.mjs generated/lumi-next.glb` on the authored terrain and cloth example.
+
+See [the development guide](DEVELOPMENT.md) for the new command flags. A clean, upright picture supports a measured draft with `-Infer figure -Fit -AutoRig`. A rotationally symmetric object supports `-Infer object -Fit`. Inspect all four views and replace guessed parts and hidden details, using the editable design as a starting point. For unusual anatomy use [creature rigs](CREATURES.md) and the organic surface primitive. For engine deliveries use [game levels of detail](LOD.md), [swept contacts](PHYSICS.md) and the [benchmark](BENCHMARK.md) as appropriate.
+
 ## First pass
 
 1. Open the original picture. Preserve it and choose a fresh simple name. For an accessible file use PNG, JPEG or WebP. If an attachment can only be viewed in chat, use its proportions on `references/canvas.png` at 1000 × 1000 with explicit RGB paint. Skip scoring in that case. Do not treat a blank image as evidence.

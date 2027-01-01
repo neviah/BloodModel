@@ -50,8 +50,13 @@ export function parseModel(bytes){
     const Type={5121:Uint8Array,5125:Uint32Array,5126:Float32Array}[a.componentType];
     return new Type(bytes.buffer,bytes.byteOffset+bin+v.byteOffset,v.byteLength/Type.BYTES_PER_ELEMENT);
   });
-  const image=g.images?.[0],v=image&&g.bufferViews[image.bufferView];
-  const atlas=v&&bytes.subarray(bin+v.byteOffset,bin+v.byteOffset+v.byteLength);
+  const images=(g.images??[]).map(im=>{
+    const v=g.bufferViews[im.bufferView];
+    return bytes.subarray(bin+v.byteOffset,bin+v.byteOffset+v.byteLength);
+  });
+  const hasAtlas=g.materials.some(m=>m.pbrMetallicRoughness?.baseColorTexture);
+  const atlas=hasAtlas?images[0]:undefined;
+  const maps=images.slice(+hasAtlas);
   const n=skin.joints.length,ib=arrays[skin.inverseBindMatrices];
   const bones=skin.joints.map((id,i)=>({
     name:g.nodes[id].name,kind:meta.kinds[i],parent:-1,
@@ -72,22 +77,27 @@ export function parseModel(bytes){
   if(!clips.length) clips.push({name:'Rest pose',tracks:[],seconds:1,wind:0});
   const meshes=g.meshes.map(mesh=>{
     const prim=mesh.primitives[0],attr=k=>arrays[prim.attributes[k]];
+    const material=g.materials[prim.material], relief=material.normalTexture;
     return {name:mesh.name,pos:attr('POSITION'),normal:attr('NORMAL'),joints:attr('JOINTS_0'),weights:attr('WEIGHTS_0'),
-      color:attr('COLOR_0'),uv:attr('TEXCOORD_0'),indices:arrays[prim.indices],
+      color:attr('COLOR_0'),uv:material.pbrMetallicRoughness.baseColorTexture?attr('TEXCOORD_0'):undefined,indices:arrays[prim.indices],
+      tangent:attr('TANGENT'),detail:relief&&attr('TEXCOORD_'+(relief.texCoord??0)),layer:relief?relief.index-(+hasAtlas):-1,
       pbr:g.materials[prim.material].pbrMetallicRoughness};
   });
-  return {meta,bones,clips,meshes,atlas};
+  return {meta,bones,clips,meshes,atlas,maps};
 }
 
 export function createLive(bytes,moduleBytes){
-  const {meta,bones,clips,meshes,atlas}=parseModel(bytes);
+  const {meta,bones,clips,meshes,atlas,maps}=parseModel(bytes);
   const wasm=new WebAssembly.Instance(new WebAssembly.Module(moduleBytes)).exports;
   wasm.__wasm_call_ctors?.();
   const n=bones.length,edges=meta.links.length,balls=meta.balls.length;
   const {triangles,capsules}=contacts(meta,bones);
   const extra=n*12+4*(edges+balls);
   const extended=!!wasm.bm_toon;
-  const length=extra+(extended?2+(triangles.length+capsules.length)*3:0),size=144,eyeBytes=size*size*4;
+  // The solver persists the previous centre of each body sphere. The
+  // feature probe keeps this host compatible with older Blood modules.
+  const history=wasm.bm_ccd?.()===1?3*balls:0;
+  const length=extra+(extended?2+(triangles.length+capsules.length)*3+history:0),size=144,eyeBytes=size*size*4;
   const ptr=wasm.blood_alloc(length*4,16)>>>0, pixels=wasm.blood_alloc(eyeBytes,16)>>>0;
   if(!ptr||!pixels) throw Error('Blood memory allocation failed.');
   const a=new Float32Array(wasm.memory.buffer,ptr,length);
@@ -147,6 +157,7 @@ export function createLive(bytes,moduleBytes){
         for(let j=0;j<3;j++) bones[i].world[12+j]=a[i*12+4+j];
     }
     for(let i=0;i<n;i++) product(skin[i],bones[i].world,bones[i].inverse);
+    if(reset||Math.round(clock*120)%2===0)options.onMeshStep?.(clock,options.wind+burst,reset);
     wasLive=options.live;
   }
   function advance(elapsed,speechTime){
@@ -182,6 +193,6 @@ export function createLive(bytes,moduleBytes){
     step(true);
   }
   reset();
-  return {meta,bones,meshes,clips,atlas,triangles,capsules,ramps,palette,skin,options,advance,choose,reset,eye,size,
+  return {meta,bones,meshes,clips,atlas,maps,triangles,capsules,ramps,palette,skin,options,advance,choose,reset,eye,size,
     gust:(strength=16)=>{burst=strength},get clip(){return clip},get phase(){return time/clip.seconds}};
 }

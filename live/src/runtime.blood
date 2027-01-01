@@ -41,6 +41,10 @@ priv fn collide(mut a: [f32], i: u64, b: u64) {
     a[i + 6] = a[b + 2] + z*f
 }
 
+// Feature probe for optional centre history appended by the host.
+@export("bm_ccd")
+pub fn ccd() -> u32 { 1 }
+
 @export("bm_step")
 pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time: f32,
     wind: f32, forward: f32, response: f32, reset: u32) -> u32 {
@@ -54,25 +58,37 @@ pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time
     let ext = tail + balls.to_u64() * 4
     let triangles: u64 = 0
     let capsules: u64 = 0
+    let history = ext
     if a.len() != ext {
         if a.len() < ext + 2 || !(a[ext] >= 0.0 && a[ext] <= 512.0 &&
             a[ext+1] >= 0.0 && a[ext+1] <= 64.0) { return 0 }
         triangles = a[ext].to_u64()
         capsules = a[ext+1].to_u64()
-        if a.len() != ext + 2 + (triangles + capsules)*3 { return 0 }
+        if triangles.to_f32() != a[ext] || capsules.to_f32() != a[ext+1] { return 0 }
+        history = ext + 2 + (triangles + capsules)*3
+        if a.len() != history && a.len() != history + 3 * balls.to_u64() { return 0 }
         for j in 0..(triangles + capsules) {
             for k in 0..(if j < triangles { 3u64 } else { 2u64 }) {
                 let id = a[ext+2+j*3+k]
-                if !(id >= 0.0 && id < count.to_f32()) { return 0 }
+                if !(id >= 0.0 && id < count.to_f32()) || id.to_u64().to_f32() != id { return 0 }
             }
+        }
+    }
+    // Validate once before mutating any pose. Avoid repeated checks in the
+    // inner constraint loop and keep fractional indices out of contact data.
+    for edge in 0..links.to_u64() {
+        let j = start + 4*edge
+        for k in 0..2 {
+            let id = a[j+k]
+            if !(id >= 0.0 && id < count.to_f32()) || id.to_u64().to_f32() != id { return 0 }
         }
     }
     for id in 0..count {
         let i = id * 12
         if a[i] == 0.0 || reset != 0 {
             for k in 0..3 {
+                a[i + 7 + k] = if reset != 0 { a[i + 1 + k] } else { a[i + 4 + k] }
                 a[i + 4 + k] = a[i + 1 + k]
-                a[i + 7 + k] = a[i + 1 + k]
             }
             continue
         }
@@ -91,35 +107,48 @@ pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time
             a[n] = x + velocity + accel / 14400.0
         }
     }
-    if reset != 0 { return 1 }
+    if reset != 0 {
+        save_centres(mut a,tail,history,balls.to_u64())
+        return 1
+    }
     for pass in 0..12 {
         for edge in 0..links.to_u64() {
             let j = start + 4 * edge
-            if !(a[j] >= 0.0 && a[j] < count.to_f32() && a[j + 1] >= 0.0 && a[j + 1] < count.to_f32()) { return 0 }
             let x = a[j].to_u64() * 12
             let y = a[j + 1].to_u64() * 12
             let rest = a[j + 2]
             let k = a[j + 3]
             project(mut a, x, y, rest, k, false)
         }
-        if pass == 3 || pass == 7 || pass == 11 {
+        let swept = pass == 0 || pass == 11
+        if swept { chain_contacts(mut a,start,links.to_u64()) }
+        if swept || pass == 5 {
             for t in 0..triangles {
                 let j = ext + 2 + 3*t
                 let x = a[j].to_u64()*12
                 let y = a[j+1].to_u64()*12
                 let z = a[j+2].to_u64()*12
-                cloth_contact(mut a, count, x, y, z)
+                if swept {
+                    for id in 0..count {
+                        let i = id*12
+                        if a[i] == 0.0 || i == x || i == y || i == z { continue }
+                        let gap = a[i+10] + 0.2*(a[x+10]+a[y+10]+a[z+10])
+                        sweep(mut a,i,i,x,y,z,gap,false)
+                    }
+                } else { cloth_contact(mut a, count, x, y, z) }
             }
         }
         for id in 0..count {
             let i = id * 12
             if a[i] == 0.0 { continue }
-            if pass == 5 || pass == 11 {
+            if swept || pass == 5 {
                 for next in (id + 1)..count {
                     let j = next * 12
                     if a[j] == 0.0 { continue }
                     let gap = a[i + 10] + a[j + 10]
-                    project(mut a, i, j, gap, 0.84, true)
+                    if swept {
+                        sphere_sweep(mut a,i,j,j+7,j+4,gap)
+                    } else { project(mut a, i, j, gap, 0.84, true) }
                 }
             }
             for c in 0..capsules {
@@ -127,10 +156,30 @@ pub fn step(mut a: [f32], joints: u32, links: u32, balls: u32, height: f32, time
                 let x = a[j].to_u64()*12
                 let y = a[j+1].to_u64()*12
                 let radius = a[j+2]
+                if swept {
+                    let gap = radius + a[i+10]
+                    sweep(mut a,i,i,x,y,y,gap,true)
+                }
                 capsule_contact(mut a, i, x, y, radius)
             }
-            for ball in 0..balls.to_u64() { collide(mut a, i, tail + 4 * ball) }
+            for ball in 0..balls.to_u64() {
+                let b = tail + 4*ball
+                if swept {
+                    let old = if a.len() > history { history + 3*ball } else { b }
+                    let gap = a[b+3] + a[i+10]
+                    sphere_sweep(mut a,i,i,old,b,gap)
+                }
+                collide(mut a, i, b)
+            }
         }
     }
+    save_centres(mut a,tail,history,balls.to_u64())
     1
+}
+
+priv fn save_centres(mut a: [f32], tail: u64, history: u64, balls: u64) {
+    if a.len() <= history { return }
+    for i in 0..balls {
+        for j in 0..3 { a[history+3*i+j] = a[tail+4*i+j] }
+    }
 }

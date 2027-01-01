@@ -1,0 +1,240 @@
+namespace bloodmodel
+
+// Directed edge collapse keeps an existing endpoint, including its paint and
+// UV. Work before texture projection and skinning, so a separate mesh, seam,
+// or joint cannot accidentally be welded to its neighbour.
+priv fn lod_next(c: u64) -> u64 {
+    if c % 3 == 2 { c - 2 } else { c + 1 }
+}
+
+priv fn lod_closed(ids: Vec<u64>, n: u64) -> bool {
+    if n > 0xffff_ffff || ids.len() > 0xffff_ffff { return false }
+    let edges = Set.new<u64>()
+    for i in 0..ids.len() {
+        let a = ids[i]
+        let b = ids[lod_next(i)]
+        let key = a*n + b
+        if a == b || edges.contains(key) { return false }
+        edges.insert(key)
+    }
+    for i in 0..ids.len() {
+        if !edges.contains(ids[lod_next(i)]*n + ids[i]) { return false }
+    }
+    true
+}
+
+// A fan is a linked list of triangle corners at one vertex. Each corner on a
+// closed manifold also identifies one unique outgoing edge.
+priv struct LodFans {
+    head: Vec<u64>
+    next: Vec<u64>
+    degree: Vec<u64>
+    planes: Vec<math.Vec3>
+}
+
+priv fn lod_fans(v: Vec<math.Vec3>, ids: Vec<u64>) -> LodFans {
+    let fan = LodFans { head: Vec.filled(v.len(), ids.len()), next: [], degree: Vec.filled(v.len(), 0u64), planes: [] }
+    for i in 0..ids.len() {
+        let a = ids[i]
+        fan.next.push(fan.head[a])
+        fan.head[a] = i
+        fan.degree[a] += 1
+        if i % 3 == 0 {
+            let n = v[ids[i+1]].sub(v[a]).cross(v[ids[i+2]].sub(v[a]))
+            fan.planes.push(n.normalize_or_zero())
+        }
+    }
+    move fan
+}
+
+// Sum squared distances to the old incident planes. The small tangential
+// penalty discourages long, thin faces on nearly flat regions. Using endpoint
+// displacements keeps small details stable far from the world origin.
+priv fn lod_candidates(v: Vec<math.Vec3>, ids: Vec<u64>, fan: LodFans) -> Vec<u64> {
+    let order = Vec.with_capacity<u64>(ids.len())
+    for i in 0..ids.len() {
+        let a = ids[i]
+        let b = ids[lod_next(i)]
+        if fan.degree[a] > 96 || fan.degree[b] > 96 { continue }
+        let d = v[b].sub(v[a])
+        let cost = 0.006 * d.length_sq()
+        let j = fan.head[a]
+        while j < ids.len() {
+            let h = d.dot(fan.planes[j/3])
+            cost += h*h
+            j = fan.next[j]
+        }
+        // All costs are nonnegative. The corner index breaks ties deterministically.
+        if cost.is_finite() { order.push((cost.to_bits().to_u64() << 32) | i) }
+    }
+    order.sort()
+    move order
+}
+
+priv fn lod_allowed(a: u64, b: u64, v: Vec<math.Vec3>, ids: Vec<u64>, fan: LodFans) -> bool {
+    // Link condition. A tetrahedron is the exceptional case where the two
+    // common neighbours are also joined by an edge in *both* vertex links.
+    if fan.degree[a] == 3 && fan.degree[b] == 3 { return false }
+    let common: u64 = 0
+    let j = fan.head[a]
+    while j < ids.len() {
+        let x = ids[lod_next(j)]
+        let y = ids[lod_next(lod_next(j))]
+        if x != b && y != b {
+            let u=v[x].sub(v[b])
+            let t=v[y].sub(v[b])
+            let r = u.cross(t)
+            // Nearly collinear edges can round to zero area after grounding
+            // and conversion to float32 in the importing application.
+            let longest=std.num.max(u.length_sq(),std.num.max(t.length_sq(),v[x].sub(v[y]).length_sq()))
+            if r.length_sq()<=0.000004*longest*longest { return false }
+            let projection = r.dot(fan.planes[j/3])
+            if projection <= 0.0 || projection*projection < 0.04*r.length_sq() { return false }
+        }
+        let k = fan.head[b]
+        while k < ids.len() {
+            if ids[lod_next(k)] == x { common += 1 }
+            k = fan.next[k]
+        }
+        j = fan.next[j]
+    }
+    common == 2
+}
+
+priv fn lod_block(mut used: Vec<bool>, a: u64, ids: Vec<u64>, fan: LodFans) {
+    used[a] = true
+    let j = fan.head[a]
+    while j < ids.len() {
+        used[ids[lod_next(j)]] = true
+        j = fan.next[j]
+    }
+}
+
+// Each pass only touches independent neighbourhoods. Thus another collapse in
+// the batch never invalidates the topology or face orientation checks above.
+priv fn lod_batch(v: Vec<math.Vec3>, mut ids: Vec<u64>, target: u64) -> bool {
+    let fan = lod_fans(v, ids)
+    let order = lod_candidates(v, ids, fan)
+    let used = Vec.filled(v.len(), false)
+    let redirect = Vec.filled(v.len(), 0u64)
+    for i in 0..v.len() { redirect[i] = i }
+    let remaining = ids.len()/3
+    for item in order {
+        if remaining <= target { break }
+        let i = item & 0xffff_ffff
+        let a = ids[i]
+        let b = ids[lod_next(i)]
+        if used[a] || used[b] || !lod_allowed(a, b, v, ids, fan) { continue }
+        redirect[a] = b
+        lod_block(mut used, a, ids, fan)
+        lod_block(mut used, b, ids, fan)
+        remaining -= 2
+    }
+    if remaining == ids.len()/3 { return false }
+    let next = Vec.with_capacity<u64>(remaining*3)
+    for t in 0..(ids.len()/3) {
+        let a = redirect[ids[t*3]]
+        let b = redirect[ids[t*3+1]]
+        let c = redirect[ids[t*3+2]]
+        if a == b || b == c || a == c { continue }
+        next.push(a)
+        next.push(b)
+        next.push(c)
+    }
+    if next.len() != remaining*3 { return false }
+    ids = move next
+    true
+}
+
+priv fn lod_volume(p: Part) -> f32 {
+    let base = p.points[0]
+    let volume: f32 = 0.0
+    for t in 0..(p.indices.len()/3) {
+        let a = p.points[p.indices[3*t]].sub(base)
+        let b = p.points[p.indices[3*t+1]].sub(base)
+        let c = p.points[p.indices[3*t+2]].sub(base)
+        volume += a.dot(b.cross(c))
+    }
+    volume
+}
+
+priv fn lod_reduce(mut p: Part, target: u64) {
+    if p.indices.len()/3 <= target || !p.baked_normals.is_empty() || !p.valid() { return }
+    let n = p.points.len()
+    if !lod_closed(p.indices, n) { return }
+    let ids = p.indices.clone()
+    for round in 0..64 {
+        if ids.len()/3 <= target || !lod_batch(p.points, mut ids, target) { break }
+    }
+    if ids.len() == p.indices.len() { return }
+    let reduced = Part { name: p.name.clone(), color: p.color, finish: p.finish, roughness: p.roughness, metal: p.metal }
+    let map = Vec.filled(n,n)
+    for i in ids {
+        if map[i] == n {
+            map[i] = reduced.points.len()
+            reduced.points.push(p.points[i])
+            if !p.uv.is_empty() { reduced.uv.push(p.uv[i]) }
+            if !p.colors.is_empty() { reduced.colors.push(p.colors[i]) }
+        }
+        reduced.indices.push(map[i])
+    }
+    if !reduced.valid() || !lod_closed(reduced.indices,reduced.points.len()) { return }
+    if (lod_volume(reduced) > 0.0) != (lod_volume(p) > 0.0) { return }
+    p = move reduced
+}
+
+// Larger parts receive more of the budget. Face layers are visible at the
+// smallest scale, while narrow decorative streaks can use far fewer points.
+priv fn lod_weight(p: Part) -> f32 {
+    if p.points.is_empty() { return 1.0 }
+    let lo = p.points[0]
+    let hi = lo
+    for v in p.points {
+        lo = lo.min(v)
+        hi = hi.max(v)
+    }
+    let factor: f32 = if p.name == "Head" { 2.3 }
+        else if p.name.starts_with("Eye ") || p.name.starts_with("Amber iris") { 2.4 }
+        else if p.name.starts_with("Brow") || p.name.starts_with("Lip ") || p.name == "Smile" ||
+            p.name.starts_with("Mouth") || p.name.starts_with("Lash") { 1.45 }
+        else if p.name.ends_with("glint") { 0.25 }
+        else { 1.0 }
+    factor * (hi.sub(lo).length() * p.indices.len().to_f32()).sqrt()
+}
+
+priv fn lod_quota(faces: u64, weight: f32, scale: f32, minimum: u64) -> u64 {
+    std.num.min(faces, minimum + 2 * std.num.min(faces,(weight*scale).to_u64()))
+}
+
+priv fn optimize_lod(mut s: Scene, budget: u64) -> u64 {
+    let total: u64 = 0
+    for p in s.parts { total += p.indices.len()/3 }
+    if total <= budget || budget == 0 { return total }
+    // A dense architectural model may contain hundreds of small boxes.
+    // Twelve triangles suffice for their six sides when the budget is tight.
+    let minimum: u64 = if budget < 16*s.parts.len() { 12 } else { 16 }
+    let weights: Vec<f32> = []
+    let upper: f32 = 0.0
+    for p in s.parts {
+        let w = std.num.max(0.000001, lod_weight(p))
+        weights.push(w)
+        upper = std.num.max(upper, p.indices.len().to_f32()/w)
+    }
+    // Solve for a common multiplier with individual per-part floors and caps.
+    let lower: f32 = 0.0
+    for pass in 0..40 {
+        let scale = 0.5*(upper+lower)
+        let used: u64 = 0
+        for i in 0..s.parts.len() {
+            used += lod_quota(s.parts[i].indices.len()/3, weights[i], scale, minimum)
+        }
+        if used > budget { upper = scale } else { lower = scale }
+    }
+    total = 0
+    for i in 0..s.parts.len() {
+        let target = lod_quota(s.parts[i].indices.len()/3, weights[i], lower, minimum)
+        lod_reduce(mut s.parts[i], target)
+        total += s.parts[i].indices.len()/3
+    }
+    total
+}

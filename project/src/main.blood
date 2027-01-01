@@ -11,9 +11,36 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     if detail { argc -= 1 }
     let refine = argc>=4 && args[argc-1]=="--refine"
     if refine { argc -= 1 }
+    let pbr=argc>=4 && args[argc-1]=="--pbr"
+    if pbr { argc-=1 }
+    let game=argc>=4 && args[argc-1]=="--game"
+    if game {argc-=1}
+    let batch=argc>=4 && args[argc-1]=="--batch"
+    if batch {argc-=1}
+    let ground:Vec<f32> = []
+    if argc>=5 && args[argc-2]=="--terrain" {
+        if !has_rig {return 2}
+        let raw=std.sys.Fs.read_text(args[argc-1])?
+        let .Ok(track)=try std.json.decode<Vec<f32>>(raw) else { return 2 }
+        if track.len()<4 || track.len()>512 {return 2}
+        for v in track {if !v.is_finite() || v.abs()>10.0 {return 2}}
+        ground=move track
+        argc-=2
+    }
+    let profile=argc>=4 && args[argc-1]=="--profile"
+    if profile {argc-=1}
+    let complete=argc>=4 && args[argc-1]=="--complete"
+    if complete {argc-=1}
+    let budget:u64=0
+    if argc>=5 && args[argc-2]=="--lod" {
+        let .Ok(limit)=try std.json.decode<u64>(args[argc-1]) else { return 2 }
+        if limit<4 || limit>10000000 {return 2}
+        budget=limit
+        argc-=2
+    }
     if (detail || !speech.is_empty()) && !has_rig { return 2 }
     if argc < 3 || (argc > 5 && argc != 10) {
-        std.sys.Stdio.eprintln("Usage: bloodmodel <reference> <design|auto> <output-stem> [study|measure|fit] [mask] [side back texture side-mask back-mask] [--refine] [--detail] [--speech clip.json] [--rig auto|rig.json]")
+        std.sys.Stdio.eprintln("Usage: bloodmodel <reference> <design|auto> <output-stem> [study|measure|fit] [mask] [side back texture side-mask back-mask] [--lod triangles] [--complete] [--terrain FILE] [--batch] [--game] [--pbr] [--refine] [--detail] [--speech clip.json] [--rig auto|rig.json]")
         return 2
     }
     let bytes = std.sys.Fs.read(args[0])?
@@ -21,6 +48,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     let stem = args[2]
     let mode = if argc >= 4 { args[3] } else { "" }
     let mask_path = if argc >= 5 && args[4] != "-" { args[4] } else { "" }
+    if mode == "benchmark" {
+        let subject=image.decode(std.sys.Fs.read(args[1])?,image.Caps {max_pixels:24000000})?
+        if !benchmark_view(pic,subject,stem)? {return 2}
+        return 0
+    }
     if mode == "pixels" {
         // Local bridge for the optional pose estimator. Header is little-endian.
         let data = std.bytes.Bytes.new()
@@ -38,8 +70,31 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         std.sys.Stdio.eprintln("Use study, measure or fit.")
         return 2
     }
+    if complete && args[1]!="figure" {return 2}
     let scene = match args[1] {
         "auto" => cutout(pic)?,
+        "creature" => {
+            let .Some(grid)=study(pic,mask_path,stem)? else {return 2}
+            let plan=body_plan(grid)
+            let .Some(recipe)=profile_recipe(pic,grid,plan) else {return 2}
+            let text=std.json.encode(recipe)
+            let .Some(model)=from_recipe(pic,text) else {return 2}
+            text_file("$stem.design.json",text)?
+            text_file("$stem.anatomy.json",std.json.encode(plan))?
+            move model
+        },
+        "figure" | "object" => {
+            let .Some(grid)=study(pic,mask_path,stem)? else { return 2 }
+            let .Some(recipe)=interpret(pic,grid,args[1]=="figure") else {
+                std.sys.Stdio.eprintln("Unable to resolve enough usable rows. Try a larger subject or a clean mask.")
+                return 2
+            }
+            if complete {finish_back(mut recipe,pic)}
+            let text=std.json.encode(recipe)
+            let .Some(model)=from_recipe(pic,text) else {return 2}
+            text_file("$stem.design.json",text)?
+            move model
+        },
         "lumi" => {
             if pic.w != 600 || pic.h != 800 {
                 std.sys.Stdio.eprintln("Lumi is a design for references/lumi.png. Use auto or create a new design for this image.")
@@ -61,7 +116,13 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         std.sys.Stdio.eprintln("No clear silhouette. Use a transparent cutout or a plain backdrop with a margin, or ask your agent to model the picture.")
         return 2
     }
+    scene.mirror_profile=profile || args[1]=="creature"
+    scene.project_colors=profile || args[1]=="figure" || args[1]=="object" || args[1]=="creature"
     if detail { add_details(mut scene) }
+    if budget>0 {
+        let kept=optimize_lod(mut scene,budget)
+        if kept>budget {std.sys.Stdio.eprintln("Kept $kept triangles to preserve closed parts. Requested $budget.")}
+    }
     let count: u64 = 0
     let floor: f32 = 1000000.0
     for p in scene.parts {
@@ -76,12 +137,13 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         std.sys.Stdio.eprintln("Use --refine with the multi-view arguments, including placeholders.")
         return 2
     }
+    let source=canvas(pic,1.0)
+    let shots: Vec<Shot> = []
     if argc == 10 {
         if args[1] == "auto" {
             std.sys.Stdio.eprintln("Use a recipe or Blood design for multiple views and texture baking.")
             return 2
         }
-        let shots: Vec<Shot> = []
         if !add_shot(mut shots, scene, pic, mask_path, stem, 0)? { return 2 }
         for axis in 1..3 {
             if args[4 + axis] == "-" { continue }
@@ -94,6 +156,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         report_views(scene, shots, log, stem)?
         if refine { refine_colors(mut scene,shots,stem)? }
         if args[7] == "on" {
+            if game {source=scene.clone()}
             atlas = bake(mut scene, mut shots)?
             std.sys.Fs.write_atomic("$stem.atlas.png", scene.texture)?
         }
@@ -101,6 +164,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         let .Some(g) = study(pic, mask_path, stem)? else { return 2 }
         measure(mut scene, g, mode == "fit", stem)?
     }
+    let rotate=profile || args[1]=="creature"
+    if rotate {face_forward(mut scene)}
+    let separate:Vec<bool> = if batch {isolate_contacts(scene)} else {[]}
     let spec = RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
     if has_rig {
         if rig_arg=="auto" {
@@ -130,9 +196,33 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     for p in scene.parts {
         for v in p.points { floor = std.num.min(floor, v.y) }
     }
+    if game {
+        if source.parts.is_empty() {source=scene.clone()}
+        // A baked source stays in profile space until every level has UVs.
+        for level in [32000u64,6000] {
+            let reduced=source.clone()
+            let kept=optimize_lod(mut reduced,level)
+            let name=if level==32000 {"$stem.game"} else {"$stem.distance"}
+            if kept>level {std.sys.Stdio.eprintln("Kept $kept triangles to preserve closed geometry. Requested $level.")}
+            for part in reduced.parts {if !part.valid() {return 2}}
+            if !scene.texture.is_empty() {let _=bake(mut reduced,mut shots)?}
+            if rotate && !scene.texture.is_empty() {face_forward(mut reduced)}
+            for part in mut reduced.parts {for v in mut part.points {v.y-=floor}}
+            if pbr {prepare_finishes(mut reduced)?}
+            let reduced_data=if has_rig {
+                let .Some(r)=armature(reduced,spec,floor) else {return 2}
+                shade_face(mut reduced)
+                r.ground=ground.clone()
+                final_mesh(reduced,r,batch,separate)
+            } else {final_mesh(reduced,Armature {},batch,separate)}
+            std.sys.Fs.write_atomic("$name.glb",reduced_data)?
+            std.sys.Stdio.write_out("$name.glb   $kept triangles\n")?
+        }
+    }
     for p in mut scene.parts {
         for v in mut p.points { v.y -= floor }
     }
+    if pbr { prepare_finishes(mut scene)? }
     let data = if has_rig {
         if args[1] == "auto" {
             std.sys.Stdio.eprintln("Use a separate-part design for rigging.")
@@ -145,8 +235,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         std.sys.Stdio.write_out("${rig.joints.len()} joints   ${rig.links.len()} constraints   ${rig.clips.len()} clips\n")?
         if detail || rig_arg=="auto" || !speech.is_empty() { text_file("$stem.rig.json",std.json.encode(spec))? }
         shade_face(mut scene)
-        export_glb(scene, rig)
-    } else { scene.glb() }
+        rig.ground=ground.clone()
+        final_mesh(scene,rig,batch,separate)
+    } else { final_mesh(scene,Armature {},batch,separate) }
     let sheet = if atlas.w > 0 { scene.preview(atlas)? } else { scene.preview(pic)? }
     std.sys.Fs.write_atomic("$stem.png", sheet)?
     std.sys.Fs.write_atomic("$stem.glb", data)?

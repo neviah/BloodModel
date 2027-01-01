@@ -1,0 +1,201 @@
+namespace bloodlive
+
+// World-space contact primitives. All history belongs to the calling rig.
+// No global scratch or heap allocation in the substep.
+@derive(Copy)
+priv struct Delta { x: f32, y: f32, z: f32 }
+
+priv fn delta(a: [f32], j: u64) -> Delta {
+    Delta { x:a[j], y:a[j+1], z:a[j+2] }
+}
+
+priv fn Delta.minus(u: Delta, v: Delta) -> Delta {
+    Delta { x:u.x-v.x, y:u.y-v.y, z:u.z-v.z }
+}
+
+priv fn Delta.plus(u: Delta, v: Delta, t: f32) -> Delta {
+    Delta { x:u.x+t*v.x, y:u.y+t*v.y, z:u.z+t*v.z }
+}
+
+priv fn Delta.dot(u: Delta, v: Delta) -> f32 { u.x*v.x+u.y*v.y+u.z*v.z }
+
+priv fn Delta.unit(u: Delta) -> Delta {
+    let len = std.f32.sqrt(u.dot(u))
+    if len < 1.0e-10 { return Delta {x:0.0, y:0.0, z:1.0} }
+    Delta {x:u.x/len, y:u.y/len, z:u.z/len}
+}
+
+priv fn offset(mut a: [f32], i: u64, n: Delta, s: f32) {
+    a[i+4] += s*n.x
+    a[i+5] += s*n.y
+    a[i+6] += s*n.z
+}
+
+priv fn portion(t: f32) -> f32 { std.num.max(0.0, std.num.min(1.0,t)) }
+
+// First intersection of a linearly moving pair of spheres. In the relative
+// frame there is one segment and a sphere of radius ra+rb at the origin.
+priv fn sphere_sweep(mut a: [f32], i: u64, other: u64, old: u64, end: u64, gap: f32) {
+    let p = delta(a,i+7).minus(delta(a,old))
+    let q = delta(a,i+4).minus(delta(a,end))
+    let v = q.minus(p)
+    let t: f32 = 0.0
+    let c = p.dot(p)-gap*gap
+    if c > 0.0 {
+        let b = -p.dot(v)
+        let d = b*b-c*v.dot(v)
+        if b <= 0.0 || d < 0.0 { return }
+        // Rationalized solution avoids cancellation near contact.
+        t = c / (b + std.f32.sqrt(d))
+        if t > 1.0 { return }
+    }
+    let hit = p.plus(v,t)
+    let n = if hit.dot(hit) < 1.0e-16 { q.unit() } else { hit.unit() }
+    let correction = gap - n.dot(q)
+    if correction <= 0.0 { return }
+    if i == other {
+        offset(mut a,i,n,correction)
+    } else {
+        offset(mut a,i,n,0.5*correction)
+        offset(mut a,other,n,-0.5*correction)
+    }
+}
+
+@derive(Copy)
+priv struct Travel { start: Delta, change: Delta }
+
+priv fn trajectory(a: [f32], i: u64) -> Travel {
+    let start = delta(a,i+7)
+    Travel { start, change:delta(a,i+4).minus(start) }
+}
+
+priv fn Travel.at(p: Travel, t: f32) -> Delta { p.start.plus(p.change,t) }
+
+// The difference vector runs from (b + r*(c-b) + s*(d-b)) to (i + u*(j-i)).
+@derive(Copy)
+priv struct Sample { diff: Delta, u: f32, r: f32, s: f32 }
+
+priv fn edge_sample(i: Delta, j: Delta, b: Delta, c: Delta) -> Sample {
+    let e = j.minus(i)
+    let f = c.minus(b)
+    let g = i.minus(b)
+    let ee = e.dot(e)
+    let ff = f.dot(f)
+    let ef = e.dot(f)
+    let eg = e.dot(g)
+    let fg = f.dot(g)
+    let det = ee*ff-ef*ef
+    let u = if det > 0.000001*ee*ff { portion((ef*fg-eg*ff)/det) } else { 0.0 }
+    let r = if ff > 1.0e-16 { portion((ef*u+fg)/ff) } else { 0.0 }
+    if ee > 1.0e-16 { u = portion((ef*r-eg)/ee) }
+    Sample { diff:g.plus(e,u).plus(f,-r), u, r, s:0.0 }
+}
+
+// Include all three edge Voronoi regions, even for a degenerate triangle.
+priv fn face_sample(p: Delta, b: Delta, c: Delta, d: Delta) -> Sample {
+    let x = c.minus(b)
+    let y = d.minus(b)
+    let z = p.minus(b)
+    let xx = x.dot(x)
+    let yy = y.dot(y)
+    let xy = x.dot(y)
+    let det = xx*yy-xy*xy
+    if det > 1.0e-6*xx*yy {
+        let r = (x.dot(z)*yy-y.dot(z)*xy)/det
+        let s = (y.dot(z)*xx-x.dot(z)*xy)/det
+        if r >= 0.0 && s >= 0.0 && r+s <= 1.0 {
+            return Sample { diff:z.plus(x,-r).plus(y,-s), u:0.0,r,s }
+        }
+    }
+    let best = edge_sample(p,p,b,c)
+    let cd = edge_sample(p,p,c,d)
+    if cd.diff.dot(cd.diff) < best.diff.dot(best.diff) {
+        best = Sample {diff:cd.diff, u:0.0,r:1.0-cd.r,s:cd.r}
+    }
+    let bd = edge_sample(p,p,b,d)
+    if bd.diff.dot(bd.diff) < best.diff.dot(best.diff) {
+        best = Sample {diff:bd.diff, u:0.0,r:0.0,s:bd.r}
+    }
+    best
+}
+
+priv fn low(a: [f32], q: u64) -> f32 { std.num.min(a[q+4],a[q+7]) }
+priv fn high(a: [f32], q: u64) -> f32 { std.num.max(a[q+4],a[q+7]) }
+
+priv fn weight(a: [f32], i: u64, fraction: f32) -> f32 {
+    if a[i] == 0.0 { 0.0 } else { fraction }
+}
+
+// Conservative advancement for moving capsules, point/face and edge/edge
+// contacts. At each closest pair, the maximum relative normal speed of the
+// endpoints bounds how quickly their supporting planes can close. The lower
+// bound remains valid when the closest feature changes.
+priv fn sweep(mut a: [f32], i: u64, j: u64, b: u64, c: u64, d: u64, gap: f32, body: bool) {
+    for k in 0..3 {
+        let left = std.num.min(low(a,i+k),low(a,j+k))
+        let right = std.num.max(high(a,i+k),high(a,j+k))
+        if left > std.num.max(std.num.max(high(a,b+k),high(a,c+k)),high(a,d+k))+gap ||
+           right < std.num.min(std.num.min(low(a,b+k),low(a,c+k)),low(a,d+k))-gap { return }
+    }
+    let v = trajectory(a,i)
+    let w = trajectory(a,j)
+    let x = trajectory(a,b)
+    let y = trajectory(a,c)
+    let z = trajectory(a,d)
+    let t: f32 = 0.0
+    for iteration in 0..12 {
+        let q = if c == d { edge_sample(v.at(t),w.at(t),x.at(t),y.at(t)) }
+            else { face_sample(v.at(t),x.at(t),y.at(t),z.at(t)) }
+        let dist = std.f32.sqrt(q.diff.dot(q.diff))
+        let n = q.diff.unit()
+        if dist > gap * 1.0001 {
+            let approach = std.num.max(std.num.max(x.change.dot(n),y.change.dot(n)),z.change.dot(n)) -
+                std.num.min(v.change.dot(n),w.change.dot(n))
+            if approach <= 1.0e-10 { return }
+            t += (dist-gap)/approach
+            if t > 1.0 { return }
+            continue
+        }
+        let end = v.at(1.0).plus(w.at(1.0).minus(v.at(1.0)),q.u)
+        let surface = x.at(1.0).plus(y.at(1.0).minus(x.at(1.0)),q.r).plus(z.at(1.0).minus(x.at(1.0)),q.s)
+        let depth = gap-end.minus(surface).dot(n)
+        if depth <= 0.0 { return }
+        let wi = weight(a,i,1.0-q.u)
+        let wj = weight(a,j,q.u)
+        let wb = if body { 0.0 } else { weight(a,b,1.0-q.r-q.s) }
+        let wc = if body { 0.0 } else { weight(a,c,q.r) }
+        let wd = if body { 0.0 } else { weight(a,d,q.s) }
+        let sum = wi*wi+wj*wj+wb*wb+wc*wc+wd*wd
+        // Near pinned endpoints avoid arbitrarily large lever corrections.
+        if sum < 0.0025 { return }
+        let impulse = depth/sum
+        offset(mut a,i,n,wi*impulse)
+        offset(mut a,j,n,wj*impulse)
+        offset(mut a,b,n,-wb*impulse)
+        offset(mut a,c,n,-wc*impulse)
+        offset(mut a,d,n,-wd*impulse)
+        return
+    }
+}
+
+// Long structural edges can cross while every endpoint is clear. Restrict
+// edge contacts to physical chain segments, excluding soft shear links and
+// one-ring neighbours sharing a control.
+priv fn chain_contacts(mut a: [f32], start: u64, links: u64) {
+    for m in 0..links {
+        let p = start + 4*m
+        if a[p+3] < 0.95 { continue }
+        let i = a[p].to_u64()*12
+        let j = a[p+1].to_u64()*12
+        if a[i] == 0.0 && a[j] == 0.0 { continue }
+        for k in (m+1)..links {
+            let q = start + 4*k
+            if a[q+3] < 0.95 { continue }
+            let b = a[q].to_u64()*12
+            let c = a[q+1].to_u64()*12
+            if i == b || i == c || j == b || j == c { continue }
+            let gap = 0.5*(a[i+10]+a[j+10]+a[b+10]+a[c+10])
+            sweep(mut a,i,j,b,c,c,gap,false)
+        }
+    }
+}

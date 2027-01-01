@@ -126,6 +126,8 @@ priv fn face_controls(mut spec: RigSpec,s: Scene) {
 // Named mesh bounds supply the starting body proportions. Use explicit
 // bindings for accessories whose origin cannot be inferred from the image.
 priv fn draft_skeleton(s: Scene) -> RigSpec {
+    for p in s.parts {if p.name=="Axial trunk" {return axial_skeleton(s)}}
+    if quadruped_shape(s) { return quadruped_rig(s) }
     let spec = RigSpec { joints:[],bindings:[],links:[],colliders:[],clips:[] }
     let lo = math.Vec3.splat(1.0e24)
     let hi = lo.neg()
@@ -192,6 +194,8 @@ priv fn draft_skeleton(s: Scene) -> RigSpec {
         place(mut spec,"Thigh$side","Hips",thigh,"bone")
         place(mut spec,"Shin$side","Thigh$side",line(thigh,foot,0.5),"bone")
         place(mut spec,"Foot$side","Shin$side",foot,"bone")
+        place(mut spec,"Bend.Shin$side","Thigh$side",line(thigh,foot,0.5),"bone")
+        place(mut spec,"Bend.Forearm$side","UpperArm$side",line(top,hand,0.5),"bone")
         spec.colliders.push(BallSpec {joint:"Thigh$side",at:vec_at(line(thigh,foot,0.14)),radius:h*0.039})
     }
     for p in s.parts {
@@ -202,6 +206,7 @@ priv fn draft_skeleton(s: Scene) -> RigSpec {
         }
     }
     loose_parts(mut spec,s)
+    let wings = appendages(mut spec,s)
     for p in s.parts {
         let n = p.name
         let b = picture_bounds(s,p)
@@ -227,5 +232,6 @@ priv fn draft_skeleton(s: Scene) -> RigSpec {
     spec.clips.push(ClipSpec {name:"Idle",style:"idle",seconds:3.6,intensity:0.7,wind:0.6,tracks:[]})
     spec.clips.push(ClipSpec {name:"Walk",style:"walk",seconds:1.2,intensity:0.78,wind:1.6,tracks:[]})
     spec.clips.push(ClipSpec {name:"Run",style:"run",seconds:0.8,intensity:0.92,wind:3.1,tracks:[]})
+    if wings { flight_clip(mut spec) }
     move spec
 }

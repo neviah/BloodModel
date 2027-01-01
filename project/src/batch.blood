@@ -1,0 +1,81 @@
+namespace bloodmodel
+
+// Keep interactive layers and dynamic garments addressable. Opaque parts
+// sharing a material can use one draw by moving color into COLOR_0.
+priv fn draw_class(p:Part) -> str {
+    let n=p.name
+    for label in ["Eye ","Amber iris","Honey light","Lip ","Smile","Lash","Mouth","Brow","Skirt","Tunic","Robe","Ribbon","Cape","Coat tail","Scarf"] {
+        if n.starts_with(label) {return n.clone()}
+    }
+    for label in ["Head","Nose","Skin","Cheek","Neck","Hand","Finger"] {
+        if n.starts_with(label) {return "Skin batch"}
+    }
+    for label in ["Hair","Fringe","Back lock","Side tail","Side layer","Side fringe","Ponytail","Braid"] {
+        if n.starts_with(label) {return "Hair batch"}
+    }
+    "Surface batch"
+}
+
+// Importers often weld by position. Keep touching shells apart so a weld
+// cannot turn a shared border into a non-manifold edge. Compute once on
+// the full model and reuse the partition at each material/LOD boundary.
+priv fn isolate_contacts(scene:Scene) -> Vec<bool> {
+    let seen=Map.new<u64,u64>()
+    let separate:Vec<bool> = []
+    for i in 0..scene.parts.len() {
+        let contact=false
+        for v in scene.parts[i].points {
+            // A collision can only keep an additional part separate.
+            let x=(v.x+0.0).to_bits().to_u64()
+            let y=(v.y+0.0).to_bits().to_u64()
+            let z=(v.z+0.0).to_bits().to_u64()
+            let key=x*73856093+y*19349663+z*83492791
+            if seen.lookup(key) is .Some(id) {
+                if id!=i {contact=true;break}
+            } else {seen.insert(key,i)}
+        }
+        separate.push(contact)
+    }
+    move separate
+}
+
+priv fn group_draws(mut s: Scene,mut r: Armature,separate:Vec<bool>) {
+    let batches:Vec<Part> = []
+    let keys:Vec<str> = []
+    let weights:Vec<Vec<Influence>> = []
+    let rigged=!r.joints.is_empty()
+    for i in 0..s.parts.len() {
+        let p=s.parts[i]
+        let label=if separate[i] {p.name.clone()} else {draw_class(p)}
+        let key="$label/${p.finish}/${p.roughness}/${p.metal}/${p.uv.is_empty()}"
+        let id=keys.len()
+        for j in 0..keys.len() { if keys[j]==key {id=j;break} }
+        if id==keys.len() {
+            keys.push(key.clone())
+            let name=if label.ends_with(" batch") {"$label $id"} else {label.clone()}
+            batches.push(Part {name:move name,color:0xffffff,finish:p.finish,roughness:p.roughness,metal:p.metal})
+            weights.push([])
+        }
+        let first=batches[id].points.len()
+        let normals=p.normals()
+        let tint=channels(p.color)
+        for k in 0..p.points.len() {
+            batches[id].points.push(p.points[k])
+            batches[id].baked_normals.push(normals[k])
+            if !p.uv.is_empty() {batches[id].uv.push(p.uv[k])}
+            else {batches[id].colors.push(if p.colors.is_empty() {tint} else {p.colors[k]})}
+            if rigged {weights[id].push(r.skin[i][k])}
+        }
+        for v in p.indices {batches[id].indices.push(first+v)}
+    }
+    s.parts=move batches
+    if rigged {r.skin=move weights}
+}
+
+priv fn final_mesh(s:Scene,r:Armature,batch:bool,separate:Vec<bool>) -> Vec<u8> {
+    if !batch {return export_glb(s,r)}
+    let grouped=s.clone()
+    let skin=r.clone()
+    group_draws(mut grouped,mut skin,separate)
+    export_glb(grouped,skin)
+}

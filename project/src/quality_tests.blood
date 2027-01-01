@@ -1,0 +1,32 @@
+namespace bloodmodel
+
+test "aligned benchmark penalizes surplus pixels, exact matches score one" {
+    let pic=sample_image(true)
+    let g=grid_for(pic,1024.0)
+    assert segment(mut g,pic,675.0,false)
+    let a=aligned_frame(g,pic,60,42)
+    let b=aligned_frame(g,pic,60,42)
+    let proof=image.Image {w:60,h:42,pixels:Vec.filled(60*42*4,255)}
+    let exact=compare_frames(a,b,mut proof)
+    assert exact.iou==1.0 && exact.boundary_f1==1.0 && exact.rgb_mae==0.0
+    b.mask[4*60+4]=true
+    let changed=compare_frames(a,b,mut proof)
+    assert changed.iou<1.0 && changed.rgb_mae>0.0 && changed.recall==1.0
+}
+
+test "object interpretation extracts a reusable measured profile" {
+    let pic=sample_image(true)
+    let g=grid_for(pic,1024.0)
+    assert segment(mut g,pic,675.0,false)
+    let .Some(recipe)=interpret(pic,g,false) else {assert false;return}
+    assert recipe.parts[0].rows[0][3]==8.0
+    assert recipe.parts[0].paint==[12u32,110,120]
+}
+
+test "microfinish is seamless and differentiated" {
+    for kind in 1..5 {
+        assert (relief_height(kind,0.0,5.0)-relief_height(kind,96.0,5.0)).abs()<0.0001
+        assert (relief_height(kind,5.0,0.0)-relief_height(kind,5.0,96.0)).abs()<0.0001
+    }
+    assert relief_height(3,2.0,8.0)!=relief_height(1,2.0,8.0)
+}

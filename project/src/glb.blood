@@ -43,7 +43,7 @@ priv fn linear(channel: u32) -> f32 {
 
 priv fn triple(v: math.Vec3) -> str { "[${v.x},${v.y},${v.z}]" }
 
-priv fn Writer.part(mut w: Writer, p: Part, rig: Armature) {
+priv fn Writer.part(mut w: Writer, p: Part, rig: Armature, scene: Scene) {
     let id = w.nodes.len()
     let name = std.json.encode(p.name)
     let n = p.points.len()
@@ -88,10 +88,19 @@ priv fn Writer.part(mut w: Writer, p: Part, rig: Armature) {
         attrs.push(",\"TEXCOORD_0\":$tex")
         paint = "\"baseColorTexture\":{\"index\":0}"
     }
+    let layers=""
+    if p.finish>0 {
+        let uv:u64=if p.uv.is_empty() {0} else {1}
+        let index=(p.finish-1)*2+if scene.texture.is_empty() {0} else {1}
+        attrs.push(finish_channels(mut w,p,scene.finishes[p.finish-1].kind,uv))
+        let maps="{\"index\":${index+1},\"texCoord\":$uv}"
+        paint.push(",\"metallicRoughnessTexture\":$maps")
+        layers=",\"normalTexture\":{\"index\":$index,\"texCoord\":$uv},\"occlusionTexture\":$maps"
+    }
     start = w.data.len()
     for index in p.indices { w.data.push_u32_le(index.to_u32()) }
     let idx = gltf_attribute(mut w, start, p.indices.len(), "SCALAR", "")
-    w.materials.push("{\"name\":$name,\"pbrMetallicRoughness\":{$paint,\"metallicFactor\":${p.metal},\"roughnessFactor\":${p.roughness}}}")
+    w.materials.push("{\"name\":$name,\"pbrMetallicRoughness\":{$paint,\"metallicFactor\":${p.metal},\"roughnessFactor\":${p.roughness}}$layers}")
     w.meshes.push("{\"name\":$name,\"primitives\":[{\"attributes\":{$attrs},\"indices\":$idx,\"material\":$id}]}")
     w.nodes.push("{\"name\":$name,\"mesh\":$id$skin}")
     w.roots.push("$id")
@@ -103,9 +112,17 @@ pub fn Scene.glb(scene: Scene) -> Vec<u8> {
     export_glb(scene, Armature {})
 }
 
+priv fn add_texture(mut w: Writer,mut images:Vec<str>,mut textures:Vec<str>,bytes:Vec<u8>,sampler:u64) {
+    let start=w.data.len()
+    w.data.push_bytes(bytes)
+    let id=gltf_view_since(mut w,start,false)
+    textures.push("{\"source\":${images.len()},\"sampler\":$sampler}")
+    images.push("{\"bufferView\":$id,\"mimeType\":\"image/png\"}")
+}
+
 priv fn export_glb(scene: Scene, rig: Armature) -> Vec<u8> {
     let w = Writer { data: std.bytes.Bytes.new() }
-    for p in scene.parts { w.part(p, rig) }
+    for p in scene.parts { w.part(p, rig, scene) }
     w.writing_mesh = false
     let json = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"BloodModel\"},\"scene\":0"
     if !rig.joints.is_empty() {
@@ -117,11 +134,23 @@ priv fn export_glb(scene: Scene, rig: Armature) -> Vec<u8> {
         }
         if !animations.is_empty() { json.push(",\"animations\":${array(animations)}") }
     }
+    let images:Vec<str>=[]
+    let textures:Vec<str>=[]
+    let samplers:Vec<str>=[]
     if !scene.texture.is_empty() {
-        let start = w.data.len()
-        w.data.push_bytes(scene.texture)
-        let id = gltf_view_since(mut w, start, false)
-        json.push(",\"images\":[{\"bufferView\":$id,\"mimeType\":\"image/png\"}],\"textures\":[{\"source\":0,\"sampler\":0}],\"samplers\":[{\"wrapS\":33071,\"wrapT\":33071}]")
+        add_texture(mut w,mut images,mut textures,scene.texture,0)
+        samplers.push("{\"wrapS\":33071,\"wrapT\":33071}")
+    }
+    if !scene.finishes.is_empty() {
+        let tile=samplers.len()
+        samplers.push("{\"wrapS\":10497,\"wrapT\":10497}")
+        for f in scene.finishes {
+            add_texture(mut w,mut images,mut textures,f.relief,tile)
+            add_texture(mut w,mut images,mut textures,f.orm,tile)
+        }
+    }
+    if !images.is_empty() {
+        json.push(",\"images\":${array(images)},\"textures\":${array(textures)},\"samplers\":${array(samplers)}")
     }
     json.push(",\"scenes\":[{\"nodes\":${array(w.roots)}}],\"nodes\":${array(w.nodes)}")
     json.push(",\"meshes\":${array(w.meshes)},\"materials\":${array(w.materials)}")

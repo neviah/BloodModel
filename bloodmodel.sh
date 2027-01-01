@@ -20,14 +20,32 @@ case "${1:-}" in
   --test) (cd "$root/project" && blood check && blood test); exit ;;
 esac
 live=0
+studio=0
 engines=0
 detail=0
+game=0
+batch=0
+complete=0
+profile=0
+terrain=
+pbr=0
+lod=
+infer=
 refine=0
 speech=
 rig=
 while [[ ${1:-} == --* ]]; do
     case "$1" in
       --live) live=1 ;;
+      --studio) studio=1 ;;
+      --pbr) pbr=1 ;;
+      --game) game=1 ;;
+      --terrain) terrain="${2:?Expected terrain JSON}"; shift ;;
+      --batch) batch=1 ;;
+      --complete) complete=1 ;;
+      --profile) profile=1 ;;
+      --lod) lod="${2:?Expected triangle count}"; shift ;;
+      --infer) infer="${2:?Expected figure, creature or object}"; shift ;;
       --engines) engines=1 ;;
       --detail) detail=1 ;;
       --refine) refine=1 ;;
@@ -40,6 +58,22 @@ while [[ ${1:-} == --* ]]; do
 done
 if (( live || engines || detail )) && [[ -z "$rig" ]]; then echo 'Provide --rig FILE or --auto-rig' >&2; exit 2; fi
 extra=()
+if [[ -n "$infer" ]]; then
+    if [[ $# != 1 || ! "$infer" =~ ^(figure|object|creature)$ ]]; then echo 'Use --infer figure|object|creature IMAGE' >&2; exit 2; fi
+    op=measure
+    if (( refine )); then op=fit; fi
+    set -- "$1" "$infer" "$op" - - - on - -
+fi
+if [[ -n "$lod" ]]; then
+    if (( game )) || [[ ! "$lod" =~ ^[1-9][0-9]{0,7}$ ]]; then echo 'Choose --game or --lod COUNT' >&2; exit 2; fi
+    extra+=(--lod "$lod")
+fi
+if (( complete )); then extra+=(--complete); fi
+if (( profile )); then extra+=(--profile); fi
+if [[ -n "$terrain" ]]; then extra+=(--terrain "$terrain"); fi
+if (( batch )); then extra+=(--batch); fi
+if (( game )); then extra+=(--game); fi
+if (( pbr )); then extra+=(--pbr); fi
 if (( refine )); then
     if (( $# == 2 )); then set -- "$@" fit - - - off - -; fi
     if [[ $# != 9 || "$3" != fit ]]; then echo 'Use --refine with IMAGE DESIGN or complete fit arguments' >&2; exit 2; fi
@@ -65,8 +99,14 @@ if [[ -n "$rig" ]]; then stem="$stem-rigged"; fi
 if [[ "${3:-}" == fit ]]; then stem="$stem-fit"; fi
 if [[ $# == 9 ]]; then stem="$stem-views"; fi
 if [[ "${7:-}" == on ]]; then stem="$stem-baked"; fi
+if [[ -n "$lod" ]]; then stem="$stem-$lod"; fi
+if (( complete )); then stem="$stem-complete"; fi
+if (( batch )); then stem="$stem-batch"; fi
+if [[ -n "$terrain" ]]; then stem="$stem-trail"; fi
+if (( game )); then stem="$stem-levels"; fi
+if (( pbr )); then stem="$stem-pbr"; fi
 for suffix in '' .side .back; do
-    for ext in png glb study.json mask.png match.json overlap.png views.json atlas.png live.html rig.json physics.json refine.json refine.png; do
+    for ext in png glb game.glb distance.glb design.json anatomy.json study.json mask.png match.json overlap.png views.json atlas.png studio.png live.html rig.json physics.json refine.json refine.png; do
         for arg in "$@" "${extra[@]}"; do
             if [[ "$stem$suffix.$ext" -ef "$arg" ]]; then
                 echo 'Output would overwrite an input' >&2
@@ -77,4 +117,13 @@ for suffix in '' .side .back; do
 done
 "$root/bin/bloodmodel" "$1" "$design" "$stem" "${@:3}" "${extra[@]}"
 if (( engines )); then node "$root/tools/engine.mjs" "$stem.glb"; fi
-if (( live )); then node "$root/tools/live.mjs" "$stem.glb"; fi
+if (( live )); then
+    levels=()
+    if (( game )); then levels+=(--levels); fi
+    node "$root/tools/live.mjs" "$stem.glb" "${levels[@]}"
+fi
+if (( studio )); then
+    export BLENDER_USER_RESOURCES="$root/.build/blender" XDG_CACHE_HOME="$root/.build/blender/cache"
+    export BLENDER_USER_CONFIG="$root/.build/blender/config" PYTHONDONTWRITEBYTECODE=1
+    "${BLOODMODEL_BLENDER:-blender}" -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python "$root/tools/studio.py" -- "$stem.glb" "$stem.studio.png"
+fi

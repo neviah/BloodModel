@@ -1,0 +1,107 @@
+namespace bloodmodel
+
+// The terrain repeats over one stride. Horizontal distance is expressed
+// in cycles and sample values are ground elevations in metres.
+priv fn ground_height(samples:Vec<f32>,cycles:f32) -> f32 {
+    if samples.is_empty() { return 0.0 }
+    let x=(cycles-cycles.floor())*samples.len().to_f32()
+    let i=x.floor().to_u64()%samples.len()
+    let t=x-x.floor()
+    let n=samples.len()
+    let a=samples[(i+n-1)%n]
+    let b=samples[i]
+    let c=samples[(i+1)%n]
+    let d=samples[(i+2)%n]
+    b+0.5*t*((c-a)+t*((2.0*a-5.0*b+4.0*c-d)+t*(3.0*(b-c)+d-a)))
+}
+
+priv fn cycle_distance(r:Armature,c:ClipSpec) -> f32 {
+    if c.style!="walk" && c.style!="trot" && c.style!="run" && c.style!="bound" {return 0.0}
+    let span:f32=1.0e12
+    for prefix in ["","Fore."] {
+        for side in [".L",".R"] {
+            let .Some(shin)=joint_index(r,"${prefix}Shin$side") else {continue}
+            let .Some(foot)=joint_index(r,"${prefix}Foot$side") else {continue}
+            let a=joint_offset(r,shin)
+            let b=joint_offset(r,foot)
+            let length=std.f32.sqrt(a.z*a.z+a.y*a.y)+std.f32.sqrt(b.z*b.z+b.y*b.y)
+            span=std.num.min(span,length)
+        }
+    }
+    let fast=c.style=="run" || c.style=="bound"
+    if span>1.0e10 {return 0.0}
+    span*c.intensity*(if fast {0.78/0.36} else {1.24})
+}
+
+@derive(Copy)
+priv struct StepGoal {
+    hip:u64
+    knee:u64
+    ankle:u64
+    reverse:bool
+    lift:f32
+    z:f32
+    y:f32
+    angle:f32
+    a:f32
+    b:f32
+    hip_y:f32
+}
+
+priv fn walk_surface(r:Armature,mut p:Vec<Posture>,c:ClipSpec,phase:f32) {
+    if r.ground.is_empty() {return}
+    let belt=cycle_distance(r,c)
+    if belt<0.00001 {return}
+    let fast=c.style=="run" || c.style=="bound"
+    let stance:f32=if fast {0.36} else {0.50}
+    let goals:Vec<StepGoal> = []
+    let hip_shift=ground_height(r.ground,phase)
+    let sway=p[0].pos.x-r.joints[0].rest.x
+    // Each foot has a stationary anchor during stance. Swing joins the next
+    // anchor at zero world speed. Solve the limiting hip height before IK.
+    for prefix in ["","Fore."] {
+        for side in [".L",".R"] {
+            let .Some(hip)=joint_index(r,"${prefix}Thigh$side") else {continue}
+            let .Some(knee)=joint_index(r,"${prefix}Shin$side") else {continue}
+            let .Some(ankle)=joint_index(r,"${prefix}Foot$side") else {continue}
+            let fore=prefix=="Fore."
+            let offset:f32=if c.style=="bound" {if fore {0.45} else {0.0}}
+                else if (side==".L")==fore {0.5} else {0.0}
+            let t=phase+offset-(0.25-stance*0.5)
+            t-=t.floor()
+            let swing=smooth_unit((t-stance)/(1.0-stance))
+            let arc=std.f32.sin(std.f32.PI*std.num.max(0.0,(t-stance)/(1.0-stance)))
+            let lift=arc*arc
+            let u=p[knee].pos
+            let v=p[ankle].pos
+            let a=std.f32.sqrt(u.y*u.y+u.z*u.z)
+            let b=std.f32.sqrt(v.y*v.y+v.z*v.z)
+            if a<0.000001 || b<0.000001 {continue}
+            let z=(0.5*stance-t+swing)*belt
+            let sample=phase+(z+r.joints[hip].rest.z)/belt
+            let rise=ground_height(r.ground,sample)
+            let slope=(ground_height(r.ground,sample+0.01)-ground_height(r.ground,sample-0.01))/(0.02*belt)
+            let angle= -std.f32.atan(std.num.max(-0.65,std.num.min(0.65,slope)))
+            let y=r.joints[ankle].rest.y+rise+lift*(a+b)*(if fast {0.32} else {0.19})
+            let hip_y=r.joints[hip].rest.y+p[0].pos.y-r.joints[0].rest.y
+            hip_shift=std.num.min(hip_shift,y+std.f32.sqrt(std.num.max(0.0,0.999*(a+b)*(a+b)-z*z))-hip_y)
+            goals.push(StepGoal {hip,knee,ankle,reverse:fore,lift,z,y,angle,a,b,hip_y})
+        }
+    }
+    p[0].pos.y+=hip_shift
+    for g in goals {
+        let u=p[g.knee].pos
+        let v=p[g.ankle].pos
+        let y=std.num.max(0.001*(g.a+g.b),g.hip_y+hip_shift-g.y)
+        let d=std.f32.sqrt(y*y+g.z*g.z)
+        let sign:f32=if g.reverse {-1.0} else {1.0}
+        let alpha= -std.f32.atan(g.z/y)-sign*clamped_acos((g.a*g.a+d*d-g.b*g.b)/(2.0*d*g.a))
+        let beta=sign*(std.f32.PI-clamped_acos((g.a*g.a+g.b*g.b-d*d)/(2.0*g.a*g.b)))
+        let base=std.f32.atan(u.z/std.num.max(0.00001,-u.y))
+        let lower=std.f32.atan(v.z/std.num.max(0.00001,-v.y))
+        p[g.hip].pos.x=joint_offset(r,g.hip).x-sway*(1.0-g.lift)
+        p[g.hip].rot=math.Quat.from_rotation_x(alpha+base)
+        p[g.knee].rot=math.Quat.from_rotation_x(beta-base+lower)
+        p[g.ankle].rot=math.Quat.from_rotation_x(g.angle-alpha-beta-lower+g.lift*0.19)
+    }
+}

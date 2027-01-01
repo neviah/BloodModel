@@ -8,6 +8,24 @@
 
 [Original drawing](references/lumi.png) · [Download Lumi](examples/lumi-studio.glb) · [Textured GLB](examples/lumi-baked.glb) · [Editable design](designs/lumi-studio.mjs)
 
+## New in v0.5.0
+
+The [studio guide](STUDIO.md) covers front-only depth estimates, creature profiles, material rendering, mesh cloth, terrain walking, batching and automatic geometry levels. Try [Lumi on a trail](examples/lumi-next.live.html), [Pip in motion](examples/pip-next.live.html) and the [eight-character comparison](examples/comparison-studio.html) in the v0.5.0 ZIP. Open the extracted HTML locally.
+
+![Lumi walking on the test trail in BloodModel](examples/trail-preview.png)
+
+```powershell
+.\bloodmodel.cmd references\lumi.png -Infer figure -Complete -Fit -AutoRig -Terrain designs\trail.json -Pbr -Game -Batch -Live -Name hero
+```
+
+This command creates a draft from one image. The detailed Lumi demonstration uses the [authored model](designs/lumi-studio.mjs) and [rig](designs/lumi.rig.json).
+
+Read the [development guide](DEVELOPMENT.md) for picture-only drafts, game exports, organic surfaces, creature rigs, material maps, swept contacts and cross-tool comparisons. Use the matching v0.5.0 executable and viewer from the Windows release.
+
+![Pip, an original winged quadruped with continuous body geometry](examples/pip.png)
+
+[Open Pip](examples/pip.live.html) · [Open Lumi](examples/lumi-studio5.live.html) · [Game GLB](examples/lumi-studio5.game.glb) · [Distance GLB](examples/lumi-studio5.distance.glb)
+
 ## New in v0.4.0
 
 The [advanced guide](ADVANCED.md) covers the new character detail pass, automatic rigging from named mesh parts, speech timing, toon materials, garment contacts, color refinement and live physics bridges for Blender, Godot .NET and Unity. Open `examples/lumi-plus.live.html` from the Windows release to try the new features.

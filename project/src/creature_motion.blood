@@ -1,0 +1,75 @@
+namespace bloodmodel
+
+// A trot alternates diagonal pairs. Bounding drives each axle in unison.
+// Share the same belt travel across the four legs, even for unequal lengths.
+priv fn beast_stride(r: Armature, mut p: Vec<Posture>, c: ClipSpec, phase: f32) {
+    let bound = c.style=="bound"
+    let span: f32 = 1.0e24
+    for prefix in ["","Fore."] {
+        for side in [".L",".R"] {
+            let .Some(b)=joint_index(r,"${prefix}Shin$side") else { return }
+            let .Some(e)=joint_index(r,"${prefix}Foot$side") else { return }
+            span=std.num.min(span,p[b].pos.length()+p[e].pos.length())
+        }
+    }
+    if span<0.00001 { return }
+    let angle=phase*std.f32.TAU
+    let (sn,cs)=std.f32.sin_cos(angle)
+    let travel=c.intensity*(if bound { 0.39 } else { 0.31 })
+    let sink=1.0-std.f32.sqrt(std.num.max(0.0,1.0-travel*travel))
+    let drop=span*(sink+c.intensity*(if bound { 0.017+0.033*sn*sn } else { 0.012+0.014*cs*cs }))
+    p[0].pos.y-=drop
+    for prefix in ["","Fore."] {
+        for side in [".L",".R"] {
+            let .Some(b)=joint_index(r,"${prefix}Shin$side") else { return }
+            let .Some(e)=joint_index(r,"${prefix}Foot$side") else { return }
+            let amount=c.intensity*span/(p[b].pos.length()+p[e].pos.length())
+            let offset: f32 = if bound {
+                if prefix=="Fore." { 0.45 } else { 0.0 }
+            } else if (side==".L")==(prefix=="Fore.") { 0.5 } else { 0.0 }
+            limb_stride(r,mut p,prefix,side,phase+offset,amount,drop,0.0,bound)
+        }
+    }
+    for i in 0..r.joints.len() {
+        let name=r.joints[i].name
+        if !name.starts_with("Middle.") || i+2>=p.len() ||
+           r.joints[i+1].parent!=i || r.joints[i+2].parent!=i+1 {continue}
+        let other=name.ends_with(".R")
+        let wave=std.f32.sin(angle+i.to_f32()*0.26+(if other {std.f32.PI} else {0.0}))
+        p[i].rot=angles(21.0*wave,0.0,0.0)
+        p[i+1].rot=angles(22.0*(1.0-wave),0.0,0.0)
+        p[i+2].rot=angles(-22.0+wave,0.0,0.0)
+    }
+    tilt(r,mut p,"Neck",3.0*cs*c.intensity,0.0,0.0)
+    tilt(r,mut p,"Head",-1.8*cs*c.intensity,sn*2.3*c.intensity,0.0)
+}
+
+priv fn appendage_pose(r: Armature,mut p: Vec<Posture>,c: ClipSpec,phase: f32) {
+    let angle=std.f32.TAU*phase
+    let flight=c.style=="flap"
+    let a=c.intensity
+    for i in 0..r.joints.len() {
+        let n=r.joints[i].name
+        let side:f32 = if n.ends_with(".L") { 1.0 } else { -1.0 }
+        if n.starts_with("Wing.") {
+            let offset:f32 = if n.starts_with("Wing.0.") { 0.0 } else if n.starts_with("Wing.1.") { 0.67 } else { 1.06 }
+            let strength:f32 = if flight { 23.0 } else if c.style=="idle" { 3.4 } else { 6.0 }
+            let sweep=strength*a*std.f32.sin(angle-offset)
+            let fold:f32 = if n.starts_with("Wing.0.") { 1.0 } else { 0.47 }
+            p[i].rot=angles(0.0,side*0.24*sweep,side*fold*sweep)
+        } else if n.starts_with("Tail.") {
+            let lag:f32 = if n.starts_with("Tail.0.") { 0.0 } else if n.starts_with("Tail.1.") { 0.5 }
+                else if n.starts_with("Tail.2.") { 1.0 } else if n.starts_with("Tail.3.") { 1.5 } else { 2.0 }
+            let (sn,cs)=std.f32.sin_cos(angle-lag)
+            p[i].rot=angles(5.0*cs*a,10.0*sn*a,3.0*cs*a)
+        } else if n.starts_with("ExtraArm.") {
+            let active=c.style=="run" || c.style=="walk"
+            let strength:f32 = if active { 28.0 } else { 7.0 }
+            let curl=std.f32.cos(angle-0.47)*side*a
+            let lift=strength*curl
+            if n.starts_with("ExtraArm.0.") { p[i].rot=angles(-lift,0.0,side*(4.0-lift*0.2)) }
+            else if n.starts_with("ExtraArm.1.") { p[i].rot=angles(-12.0+lift*0.46,0.0,0.0) }
+            else { p[i].rot=angles(0.0,-curl*6.0,0.0) }
+        }
+    }
+}

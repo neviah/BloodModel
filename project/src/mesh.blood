@@ -7,6 +7,9 @@ pub struct Scene {
     scale: f32
     parts: Vec<Part> = []
     texture: Vec<u8> = []
+    finishes: Vec<Finish> = []
+    project_colors: bool = false
+    mirror_profile: bool = false
 }
 
 pub fn canvas(pic: image.Image, metres: f32) -> Scene {
@@ -25,6 +28,7 @@ pub fn swatch(pic: image.Image, x: u64, y: u64) -> u32 {
 pub struct Part {
     name: str
     color: u32
+    finish: u64 = 0
     roughness: f32 = 0.78
     metal: f32 = 0.0
     points: Vec<math.Vec3> = []

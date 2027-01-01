@@ -11,7 +11,8 @@ priv fn valid_clip(r: Armature, c: ClipSpec) -> bool {
     if c.name.is_empty() || !c.seconds.is_finite() || c.seconds < 0.4 || c.seconds > 10.0 ||
         !c.intensity.is_finite() || c.intensity < 0.0 || c.intensity > 1.5 ||
         !c.wind.is_finite() || c.wind.abs() > 20.0 || c.tracks.len() > 128 { return false }
-    if c.style != "walk" && c.style != "run" && c.style != "idle" && c.style != "custom" && c.style != "speech" { return false }
+    if c.style != "walk" && c.style != "run" && c.style != "idle" && c.style != "custom" && c.style != "speech" &&
+        c.style != "trot" && c.style != "bound" && c.style != "flap" && c.style!="swim" { return false }
     if c.style=="speech" && (c.tracks.len()!=1 || c.tracks[0].joint!="Jaw") { return false }
     for t in c.tracks {
         let .Some(id) = joint_index(r, t.joint) else { return false }
@@ -78,9 +79,13 @@ priv fn clamped_acos(v: f32) -> f32 {
 // Sagittal two-link IK. Solve for the moving ankle and counter-rotate the
 // foot, keeping the sole level throughout the load-bearing part of each step.
 priv fn stride(r: Armature, mut p: Vec<Posture>, side: str, phase: f32, amount: f32, drop: f32, sway: f32, run: bool) {
-    let .Some(thigh) = joint_index(r, "Thigh$side") else { return }
-    let .Some(shin) = joint_index(r, "Shin$side") else { return }
-    let .Some(foot) = joint_index(r, "Foot$side") else { return }
+    limb_stride(r,mut p,"",side,phase,amount,drop,sway,run)
+}
+
+priv fn limb_stride(r: Armature, mut p: Vec<Posture>, prefix: str, side: str, phase: f32, amount: f32, drop: f32, sway: f32, run: bool) {
+    let .Some(thigh) = joint_index(r, "${prefix}Thigh$side") else { return }
+    let .Some(shin) = joint_index(r, "${prefix}Shin$side") else { return }
+    let .Some(foot) = joint_index(r, "${prefix}Foot$side") else { return }
     let a = p[shin].pos
     let b = p[foot].pos
     let upper = std.f32.sqrt(a.y * a.y + a.z * a.z)
@@ -103,8 +108,9 @@ priv fn stride(r: Armature, mut p: Vec<Posture>, side: str, phase: f32, amount: 
     p[thigh].pos.x -= sway * (1.0 - arc)
     let y = std.num.max(0.08 * length, -a.y - b.y - drop - lift)
     let d = std.f32.sqrt(y * y + forward * forward)
-    let hip = -std.f32.atan(forward / y) - clamped_acos((upper * upper + d * d - lower * lower) / (2.0 * d * upper))
-    let knee = std.f32.PI - clamped_acos((upper * upper + lower * lower - d * d) / (2.0 * upper * lower))
+    let direction:f32 = if prefix=="Fore." { -1.0 } else { 1.0 }
+    let hip = -std.f32.atan(forward / y) - direction * clamped_acos((upper * upper + d * d - lower * lower) / (2.0 * d * upper))
+    let knee = direction * (std.f32.PI - clamped_acos((upper * upper + lower * lower - d * d) / (2.0 * upper * lower)))
     let base_a = std.f32.atan(a.z / std.num.max(-a.y, 0.00001))
     let base_b = std.f32.atan(b.z / std.num.max(-b.y, 0.00001))
     p[thigh].rot = math.Quat.from_rotation_x(hip + base_a)
@@ -175,7 +181,14 @@ priv fn performance(r: Armature, clip: ClipSpec, phase: f32) -> Vec<Posture> {
     let a = clip.intensity
     let angle = phase * std.f32.TAU
     let (sn, cs) = std.f32.sin_cos(angle)
-    if clip.style == "walk" || clip.style == "run" {
+    if clip.style=="swim" {
+        for j in 0..p.len() {p[j].rot=angles(0.0,9.0*a*std.f32.sin(angle-0.76*j.to_f32()),0.0)}
+    } else if clip.style=="trot" || clip.style=="bound" {
+        beast_stride(r,mut p,clip,phase)
+    } else if clip.style=="flap" {
+        p[0].pos.y+=r.height*0.035*a*(1.0-sn)
+        tilt(r,mut p,"Head",3.0*a*cs,0.0,0.0)
+    } else if clip.style == "walk" || clip.style == "run" {
         let running = clip.style == "run"
         let pitch: f32 = if running { 12.0 } else { 3.0 }
         let drive: f32 = if running { 41.0 } else { 27.0 }
@@ -200,17 +213,33 @@ priv fn performance(r: Armature, clip: ClipSpec, phase: f32) -> Vec<Posture> {
             tilt(r, mut p, "Forearm$side", -(bend - 8.0 * sign * cs) * a, 0.0, 0.0)
         }
     } else if clip.style == "idle" {
-        tilt(r, mut p, "Spine", 1.8 * sn * a, 3.0 * sn * a, -2.0 * cs * a)
+        if joint_index(r,"Fore.Thigh.L") is .None {
+            tilt(r, mut p, "Spine", 1.8 * sn * a, 3.0 * sn * a, -2.0 * cs * a)
+            if joint_index(r, "Chest") is .Some(i) { p[i].pos.y += sn * a * r.height * 0.003 }
+        }
         tilt(r, mut p, "Head", 3.0 * cs * a, 8.0 * sn * a, 4.0 * sn * a)
         tilt(r, mut p, "UpperArm.L", 4.0 * sn * a, 0.0, 3.0 * cs * a)
         tilt(r, mut p, "UpperArm.R", -4.0 * sn * a, 0.0, -3.0 * cs * a)
-        if joint_index(r, "Chest") is .Some(i) { p[i].pos.y += sn * a * r.height * 0.003 }
     }
-    if clip.style != "custom" { expression_pose(r, mut p, phase, clip.seconds) }
+    walk_surface(r,mut p,clip,phase)
+    if clip.style != "custom" {
+        expression_pose(r, mut p, phase, clip.seconds)
+        appendage_pose(r,mut p,clip,phase)
+    }
     articulate(r,mut p,clip,phase)
     for track in clip.tracks {
         if clip.style=="speech" { continue }
         if joint_index(r, track.joint) is .Some(i) { apply_track(mut p[i], track, phase, r.scale) }
+    }
+    for i in 0..r.joints.len() {
+        if !r.joints[i].name.starts_with("Bend.") { continue }
+        for k in 0..i {
+            if r.joints[k].parent==r.joints[i].parent && "Bend.${r.joints[k].name}"==r.joints[i].name {
+                p[i].rot=math.Quat.IDENTITY.slerp(p[k].rot,0.5)
+                p[i].pos=p[k].pos
+                break
+            }
+        }
     }
     move p
 }

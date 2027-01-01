@@ -1,0 +1,151 @@
+namespace bloodmodel
+
+// Blend overlapping ellipsoid fields into a single indexed skin. The seventh
+// component, if supplied, is this lobe's fillet radius in reference pixels.
+@derive(Copy)
+priv struct Lobe {
+    center: math.Vec3
+    inv: math.Vec3
+    radius: f32
+    blend: f32
+}
+
+priv fn flesh_field(lobes: Vec<Lobe>, p: math.Vec3) -> f32 {
+    let d: f32 = 1.0e20
+    for l in lobes {
+        let q = p.sub(l.center).mul(l.inv)
+        let b = (std.f32.sqrt(q.length_sq()) - 1.0) * l.radius
+        let h = std.num.max(0.0, l.blend - (d - b).abs())
+        d = std.num.min(d, b) - 0.25 * h * h / l.blend
+    }
+    d
+}
+
+priv struct Lattice {
+    pos: Vec<math.Vec3> = []
+    field: Vec<f32> = []
+    edge: Map<u64,u64>
+}
+
+// Shared lattice edge key, including the face and body diagonals of the
+// tetrahedra. Separate cells must never create separate copies of a seam.
+priv fn crossing(mut g: Lattice, mut p: Part, a: u64, b: u64) -> u64 {
+    let key = std.num.min(a,b)*g.field.len() + std.num.max(a,b)
+    if g.edge.lookup(key) is .Some(id) { return id }
+    let t = g.field[a] / (g.field[a] - g.field[b])
+    let id = p.points.len()
+    p.points.push(line(g.pos[a],g.pos[b],std.num.max(0.025,std.num.min(0.975,t))))
+    g.edge.insert(key,id)
+    id
+}
+
+priv fn flesh_face(mut p: Part, a: u64, b: u64, c: u64, axis: math.Vec3) {
+    let n = p.points[b].sub(p.points[a]).cross(p.points[c].sub(p.points[a]))
+    if n.dot(axis) > 0.0 { p.tri(a,b,c) } else { p.tri(a,c,b) }
+}
+
+priv fn flesh_tet(mut g: Lattice, mut p: Part, corners: [u64;4]) {
+    let inside = [0u64,0,0,0]
+    let outside = [0u64,0,0,0]
+    let count: u64 = 0
+    for i in 0..4 {
+        let j = corners[i]
+        if g.field[j] < 0.0 {
+            inside[count] = j
+            count += 1
+        } else { outside[i-count] = j }
+    }
+    if count == 0 || count == 4 { return }
+    let axis = g.pos[outside[0]].sub(g.pos[inside[0]])
+    let a = crossing(mut g,mut p,inside[0],outside[0])
+    if count == 2 {
+        let b = crossing(mut g,mut p,inside[1],outside[0])
+        let c = crossing(mut g,mut p,inside[1],outside[1])
+        let d = crossing(mut g,mut p,inside[0],outside[1])
+        flesh_face(mut p,a,b,c,axis)
+        flesh_face(mut p,a,c,d,axis)
+    } else {
+        let b = if count==1 { crossing(mut g,mut p,inside[0],outside[1]) }
+            else { crossing(mut g,mut p,inside[1],outside[0]) }
+        let c = if count==1 { crossing(mut g,mut p,inside[0],outside[2]) }
+            else { crossing(mut g,mut p,inside[2],outside[0]) }
+        flesh_face(mut p,a,b,c,axis)
+    }
+}
+
+priv fn relax_skin(mut p: Part, weight: f32) {
+    let sums = Vec.filled(p.points.len(),math.Vec3.ZERO)
+    let counts = Vec.filled(p.points.len(),0.0f32)
+    for i in 0..p.indices.len() {
+        let a = p.indices[i]
+        let b = p.indices[if i%3==2 { i-2 } else { i+1 }]
+        sums[a] = sums[a].add(p.points[b])
+        counts[a] += 1.0
+    }
+    for k in 0..p.points.len() {
+        if counts[k]>0.0 { p.points[k] = line(p.points[k],sums[k].scale(1.0/counts[k]),weight) }
+    }
+}
+
+pub fn Scene.organic(mut s: Scene, name: str, color: u32, rows: Vec<Vec<f32>>) -> bool {
+    if rows.is_empty() || rows.len()>64 { return false }
+    let lobes: Vec<Lobe> = []
+    let lo = math.Vec3.splat(1.0e24)
+    let hi = lo.neg()
+    for row in rows {
+        if row.len()!=6 && row.len()!=7 { return false }
+        for x in row { if !x.is_finite() || x.abs()>100000.0 { return false } }
+        let c = math.Vec3.new(row[0],row[1],row[2])
+        let r = math.Vec3.new(row[3],row[4],row[5])
+        let radius = std.num.min(r.x,std.num.min(r.y,r.z))
+        let blend = if row.len()==7 { row[6] } else { radius*0.4 }
+        if radius<0.001 || blend<=0.0 || blend>radius { return false }
+        let inv = math.Vec3.new(1.0/r.x,1.0/r.y,1.0/r.z)
+        lobes.push(Lobe { center:c, inv, radius, blend })
+        lo = lo.min(c.sub(r))
+        hi = hi.max(c.add(r))
+    }
+    let size = hi.sub(lo)
+    let step = std.num.max(size.x,std.num.max(size.y,size.z)) / 48.0
+    if step<=0.00001 { return false }
+    let cells = size.scale(1.0/step).ceil()
+    let w = cells.x.to_u64()+7
+    let h = cells.y.to_u64()+7
+    let d = cells.z.to_u64()+7
+    let plane = w*h
+    let origin = lo.add(hi).sub(math.Vec3.new((w-1).to_f32(),(h-1).to_f32(),(d-1).to_f32()).scale(step)).scale(0.5)
+    let g = Lattice { edge:Map.new() }
+    for z in 0..d {
+        for y in 0..h {
+            for x in 0..w {
+                let q = origin.add(math.Vec3.new(x.to_f32(),y.to_f32(),z.to_f32()).scale(step))
+                // Refuse truncated surfaces instead of returning an open mesh.
+                let f = flesh_field(lobes,q)
+                if f<=0.0 && (x==0 || x+1==w || y==0 || y+1==h || z==0 || z+1==d) { return false }
+                g.field.push(f)
+                g.pos.push(s.point(q.x,q.y,q.z))
+            }
+        }
+    }
+    let p = Part { name:name.clone(),color }
+    for z in 0..(d-1) {
+        for y in 0..(h-1) {
+            for x in 0..(w-1) {
+                let a = z*plane+y*w+x
+                let b = a+1+w+plane
+                let ring = [a+1,a+1+w,a+w,a+w+plane,a+plane,a+plane+1]
+                let sign = g.field[a]<0.0
+                let mixed = (g.field[b]<0.0)!=sign
+                for i in 0..6 { if (g.field[ring[i]]<0.0)!=sign { mixed=true } }
+                if !mixed { continue }
+                for i in 0..6 { flesh_tet(mut g,mut p,[a,ring[i],ring[(i+1)%6],b]) }
+            }
+        }
+    }
+    if p.points.is_empty() { return false }
+    // Mild Laplacian smoothing and a reverse pass reduce lattice pinching.
+    relax_skin(mut p,0.47)
+    relax_skin(mut p,-0.32)
+    s.parts.push(move p)
+    true
+}

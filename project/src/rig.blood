@@ -79,6 +79,7 @@ priv struct Collider {
 }
 
 priv struct Armature {
+    ground: Vec<f32> = []
     joints: Vec<Joint> = []
     skin: Vec<Vec<Influence>> = []
     links: Vec<DistanceLink> = []
@@ -126,10 +127,25 @@ priv fn chain_weight(r: Armature, ids: Vec<u64>, v: math.Vec3, width: f32, ribbo
 // A smoothly weighted neighborhood keeps garment panels and their trim
 // together. Compute weights after the UV splits, using position only.
 priv fn field_weight(r: Armature, ids: Vec<u64>, v: math.Vec3, width: f32) -> Influence {
+    weighted_neighborhood(r,ids,[],v,width)
+}
+
+// The anatomy mode measures distance to a bone's shaft instead of only its
+// pivot. Follow the first listed child when a branch has several endpoints.
+// Inset each endpoint a little so a bend spreads across several mesh rings.
+priv fn weighted_neighborhood(r: Armature, ids: Vec<u64>, ends: Vec<u64>, v: math.Vec3, width: f32) -> Influence {
     let out = Influence { ids: [0, 0, 0, 0], weights: [0.0, 0.0, 0.0, 0.0] }
-    for idx in ids {
-        let d = v.sub(r.joints[idx].rest).length_sq() / (width * width)
+    for k in 0..ids.len() {
+        let idx = ids[k]
+        let delta = v.sub(r.joints[idx].rest)
+        if !ends.is_empty() && ends[k]!=idx {
+            let axis = r.joints[ends[k]].rest.sub(r.joints[idx].rest)
+            let u = std.num.min(0.90,std.num.max(0.10,delta.dot(axis)/axis.length_sq()))
+            delta = delta.sub(axis.scale(u))
+        }
+        let d = delta.length_sq() / (width * width)
         let weight = 1.0 / ((1.0 + d) * (1.0 + d))
+        if !ends.is_empty() { weight /= 1.0 + d }
         let id = idx
         for j in 0..4 {
             if weight > out.weights[j] {
@@ -145,6 +161,26 @@ priv fn field_weight(r: Armature, ids: Vec<u64>, v: math.Vec3, width: f32) -> In
     let total = out.weights[0] + out.weights[1] + out.weights[2] + out.weights[3]
     if total <= 0.0 { return rigid(ids[0]) }
     for j in 0..4 { out.weights[j] /= total }
+    out
+}
+
+// Near a flexing joint, transfer part of the two dominant influences to
+// a half-angle bone. Fade the correction where a third bone becomes likely.
+priv fn preserve_bend(r: Armature, w: Influence, bend: Vec<u64>) -> Influence {
+    if w.weights[1]<=0.0 { return w }
+    let a=w.ids[0]
+    let b=w.ids[1]
+    let id=if r.joints[a].parent==b { bend[a] } else if r.joints[b].parent==a { bend[b] } else { 0 }
+    if id==0 { return w }
+    let amount=0.76*(std.num.min(w.weights[0],w.weights[1])-w.weights[2])
+    if amount<=w.weights[3] { return w }
+    let out=w
+    out.weights[0]-=amount
+    out.weights[1]-=amount
+    out.ids[3]=out.ids[2]
+    out.weights[3]=out.weights[2]
+    out.ids[2]=id
+    out.weights[2]=2.0*amount+w.weights[3]
     out
 }
 
@@ -174,15 +210,34 @@ priv fn bind_piece(r: Armature, p: Part, rules: Vec<BindSpec>) -> Option<Vec<Inf
         if ids.is_empty() || ids.len() > 96 || !rule.width.is_finite() || rule.width <= 0.0 { return .None }
         let width = rule.width * r.scale
         let weights: Vec<Influence> = []
+        let bend=Vec.filled(r.joints.len(),0u64)
+        let correct=rule.mode=="anatomy" || rule.mode=="bones"
+        if correct {
+            for a in ids { bend[a]=joint_index(r,"Bend.${r.joints[a].name}") ?? 0 }
+        }
+        let ends: Vec<u64> = []
+        if rule.mode == "anatomy" {
+            for a in ids {
+                let end = a
+                for b in ids {
+                    if a != b && r.joints[b].parent == a {
+                        end = b
+                        break
+                    }
+                }
+                ends.push(end)
+            }
+        }
         for v in p.points {
             let w = match rule.mode {
                 "rigid" => rigid(ids[0]),
                 "bones" => chain_weight(r, ids, v, width, false),
                 "ribbon" => chain_weight(r, ids, v, width, true),
                 "field" => field_weight(r, ids, v, width),
+                "anatomy" => weighted_neighborhood(r, ids, ends, v, width),
                 _ => return .None,
             }
-            weights.push(w)
+            weights.push(if correct { preserve_bend(r,w,bend) } else { w })
         }
         return .Some(move weights)
     }
@@ -203,6 +258,13 @@ priv fn attach(mut rig: Armature, a: u64, b: u64, stiffness: f32) -> bool {
 }
 
 priv fn armature(s: Scene, spec: RigSpec, ground: f32) -> Option<Armature> needs { std.sys.Stdio } {
+    let errors: Vec<str> = []
+    let rig = assemble_rig(s,spec,ground,mut errors)
+    for error in errors { std.sys.Stdio.eprintln(error) }
+    move rig
+}
+
+priv fn assemble_rig(s: Scene, spec: RigSpec, ground: f32, mut errors: Vec<str>) -> Option<Armature> {
     if spec.joints.is_empty() || spec.joints.len() > 192 || spec.clips.len() > 16 ||
         spec.links.len() > 1024 || spec.colliders.len() > 64 { return .None }
     let r = Armature { scale: s.scale, height: s.height * s.scale }
@@ -234,6 +296,17 @@ priv fn armature(s: Scene, spec: RigSpec, ground: f32) -> Option<Armature> needs
     }
     for clip in spec.clips {
         if !valid_clip(r, clip) { return .None }
+        if clip.style=="trot" || clip.style=="bound" {
+            for prefix in ["","Fore."] {
+                for side in [".L",".R"] {
+                    let .Some(a)=joint_index(r,"${prefix}Thigh$side") else { return .None }
+                    let .Some(b)=joint_index(r,"${prefix}Shin$side") else { return .None }
+                    let .Some(c)=joint_index(r,"${prefix}Foot$side") else { return .None }
+                    if r.joints[b].parent!=a || r.joints[c].parent!=b || r.joints[c].kind!="bone" ||
+                        r.joints[a].rest.y<=r.joints[b].rest.y || r.joints[b].rest.y<=r.joints[c].rest.y { return .None }
+                }
+            }
+        }
         if clip.style == "walk" || clip.style == "run" {
             for side in [".L", ".R"] {
                 let .Some(a) = joint_index(r, "Thigh$side") else { return .None }
@@ -249,7 +322,7 @@ priv fn armature(s: Scene, spec: RigSpec, ground: f32) -> Option<Armature> needs
     }
     for p in s.parts {
         let .Some(influence) = bind_piece(r, p, spec.bindings) else {
-            std.sys.Stdio.eprintln("Invalid skin rule or unbound part: ${p.name}")
+            errors.push("Invalid skin rule or unbound part: ${p.name}")
             return .None
         }
         r.skin.push(move influence)

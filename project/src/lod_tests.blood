@@ -1,0 +1,39 @@
+namespace bloodmodel
+
+test "game reduction keeps paired edges, winding, scale and facial priority" {
+    let s = canvas(sample_image(true),1.0)
+    s.oval("Head",0xffbb88,12.0,6.0,0.0,4.0,5.0,4.0)
+    s.oval("Boot",0x222222,12.0,17.0,0.0,4.0,5.0,4.0)
+    let volume = lod_volume(s.parts[0])
+    let result = optimize_lod(mut s,384)
+    assert result <= 384 && result >= 380
+    assert s.parts.len() == 2 && s.parts[0].name == "Head"
+    assert s.parts[0].indices.len() > s.parts[1].indices.len()
+    for p in s.parts {
+        assert p.valid() && lod_closed(p.indices,p.points.len())
+        assert p.points.len() == 2 + p.indices.len()/6
+        assert lod_volume(p) > volume*0.75 && lod_volume(p) <= volume*1.01
+    }
+}
+
+test "game reduction preserves surface attributes and ignores open seams" {
+    let s = canvas(sample_image(true),1.0)
+    s.oval("Painted",0x123456,12.0,12.0,0.0,8.0,9.0,4.0)
+    let p = s.parts[0].points.clone()
+    for v in p {
+        s.parts[0].uv.push(math.Vec2.new(v.x,v.y))
+        s.parts[0].colors.push(v)
+    }
+    s.parts[0].metal = 0.4
+    assert optimize_lod(mut s,0) == 960
+    assert optimize_lod(mut s,2048) == 960
+    assert optimize_lod(mut s,80) == 80
+    let part = s.parts[0]
+    assert part.valid() && part.metal == 0.4 && part.color == 0x123456
+    for i in 0..part.points.len() {
+        assert part.uv[i].x == part.points[i].x && part.uv[i].y == part.points[i].y
+        assert part.colors[i].z == part.points[i].z
+    }
+    assert !lod_closed([0u64,1,2],3)
+    assert !lod_closed([0u64,1,2,0,1,2],3)
+}

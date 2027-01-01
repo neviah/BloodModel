@@ -1,0 +1,121 @@
+namespace bloodmodel
+
+// Rounded sections allow different distances from the visible midline to the
+// chest and the back. Coordinates and thicknesses stay editable in the recipe.
+pub fn Scene.sectioned(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
+    if rows.len()<2 {return false}
+    let p=Part {name:name.clone(),color}
+    for j in 0..rows.len() {
+        let r=rows[j]
+        if r.len()!=6 || r[3]<=0.0 || r[4]<=0.0 || r[5]<=0.0 {return false}
+        for v in r { if !v.is_finite() || v.abs()>100000.0 {return false} }
+        if j>0 && r[1]<=rows[j-1][1] {return false}
+        for k in 0..40 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/40.0)
+            let dz=if sn>=0.0 {r[4]} else {r[5]}
+            p.points.push(s.point(r[0]+cs*r[3],r[1],r[2]+sn*dz))
+            if j>0 {
+                let a=40*j+k
+                let b=40*j+(k+1)%40
+                p.quad(a-40,b-40,b,a)
+            }
+        }
+    }
+    let a=rows[0]
+    let b=rows[rows.len()-1]
+    p.close(s.point(a[0],a[1],a[2]),s.point(b[0],b[1],b[2]),40)
+    s.parts.push(move p)
+    true
+}
+
+priv fn finish_back(mut design:Recipe,pic:image.Image) {
+    let additions:Vec<Piece> = []
+    // Estimate pelvis breadth below the sleeve line. Use the central
+    // section of each leg to avoid the flared hem and boots.
+    let left:f32=1.0e9
+    let right:f32=-1.0e9
+    let count:u64=0
+    for p in design.parts {
+        if p.name.starts_with("Leg") && p.rows.len()>=4 {
+            let k=p.rows.len()/2
+            let m=p.rows[k]
+            left=std.num.min(left,m[0]-m[3])
+            right=std.num.max(right,m[0]+m[3])
+            count+=1
+        }
+    }
+    for id in 0..design.parts.len() {
+        let part=design.parts[id].clone()
+        if part.kind!="loft" {continue}
+        let name=part.name.clone()
+        let n=part.rows.len()
+        let top=part.rows[0][1]
+        let bottom=part.rows[n-1][1]
+        let height=bottom-top
+        if height<1.0 {continue}
+        let peak:f32=0.0
+        for row in part.rows {peak=std.num.max(peak,row[3])}
+        let core=if count==2 {
+            std.num.max(0.55*peak,std.num.min(peak,(right-left)*0.53))
+        } else {peak}
+        let skull=name=="Head"
+        let torso=name=="Torso"
+        let shoe=name.starts_with("Boot")
+        let leg=name.starts_with("Leg")
+        if !(skull || torso || shoe || leg) { continue }
+        let mid_radius=part.rows[n/2][3]
+        part.kind="section"
+        let cap:Vec<Vec<f32>> = []
+        for row in mut part.rows {
+            let t=(row[1]-top)/height
+            let radius=row[3]
+            let rear=row[4]
+            if skull {
+                let y=t*2.0-1.0
+                let dome=std.f32.sqrt(std.num.max(0.02,1.0-y*y))
+                let depth=std.num.min(peak*0.97,height*0.54)*dome
+                row[2]=height*0.055*(t-0.5)
+                row[4]=std.num.max(0.8,depth*(0.90+0.12*t))
+                rear=depth*(1.10-0.23*t)
+                if t<=0.87 {
+                    // Posterior scalp follows the crown. Taper in both axes
+                    // before the nape so the back can move above the collar.
+                    let width=radius*(0.92-0.22*t*t)
+                    cap.push([row[0],row[1],row[2]-rear*0.55,width,rear*0.59])
+                }
+            } else if torso {
+                let a=std.f32.sin(std.f32.PI*t)
+                // Chest depth is bounded by a second measurement independent
+                // of sleeves, dangling hands and horizontal accessories.
+                let depth=std.num.min(core*0.72,radius*0.80)
+                row[4]=depth*(0.74+0.20*a)
+                rear=depth*(0.72+0.19*a+0.13*t)
+                row[2]=depth*(0.07-0.13*a)
+            } else if shoe {
+                let toe=smooth_unit((t-0.28)/0.46)
+                row[2]=0.0
+                row[4]=radius*(0.94+0.99*toe)
+                rear=radius*(0.94+0.15*toe)
+            } else {
+                row[2]=0.0
+                // Wide first rows often include part of the coat or wrist.
+                let muscle=std.num.min(radius,mid_radius*1.38)
+                row[4]=muscle*1.02
+                rear=muscle*(1.06+0.13*std.f32.sin(std.f32.TAU*(t+0.13)))
+            }
+            row.push(std.num.max(0.4,rear))
+        }
+        if skull && cap.len()>2 {
+            // Prefer the upper crown to cheek or eye colors.
+            let upper:Vec<Vec<f32>> = []
+            for k in 0..std.num.max(1,cap.len()/5) {upper.push(cap[k].clone())}
+            let color=section_paint(pic,upper)
+            additions.push(Piece {kind:"loft",name:"Hair rear",paint:move color,rows:move cap})
+            let x=part.rows[n-1][0]
+            let ry=height*0.13
+            additions.push(Piece {kind:"oval",name:"Neck",paint:part.paint.clone(),rows:[[x,bottom,0.0,peak*0.29,ry,peak*0.31]]})
+        }
+        design.parts[id]=move part
+    }
+    for p in additions {design.parts.push(p.clone())}
+}

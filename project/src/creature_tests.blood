@@ -1,0 +1,91 @@
+namespace bloodmodel
+
+priv fn creature_joint(r: Armature,name: str) -> u64 {
+    joint_index(r,name) ?? r.joints.len()
+}
+
+test "smooth union skin has one closed oriented shell" {
+    let s=canvas(sample_image(true),1.2)
+    assert !s.organic("Bad",0,[[2.0,3.0,4.0,1.0,0.0,2.0]])
+    assert s.organic("Arm",0x404040,[
+        [12.0,7.0,0.0,3.0,6.0,2.8],
+        [12.4,13.0,0.0,2.3,4.7,2.3],
+        [13.0,18.0,0.0,2.1,4.0,2.2]
+    ])
+    let p=s.parts[0]
+    assert p.valid()
+    assert p.points.len()==p.indices.len()/6+2
+    let directed=Map.new<u64,u64>()
+    let n=p.points.len()
+    for i in 0..p.indices.len() {
+        let a=p.indices[i]
+        let b=p.indices[if i%3==2 { i-2 } else { i+1 }]
+        assert directed.lookup(a*n+b) is .None
+        directed.insert(a*n+b,b*n+a)
+    }
+    for edge in directed.keys_view() {
+        assert directed.lookup(directed.get(edge)?) is .Some(_)
+    }
+}
+
+test "shaft weighting localizes skin bends without isolating a joint" {
+    let r=test_rig()
+    let above=weighted_neighborhood(r,[1,2,3],[2,3,3],math.Vec3.Y.scale(0.75),0.12)
+    assert above.ids[0]==1 && above.weights[0]>0.95
+    let joint=weighted_neighborhood(r,[1,2,3],[2,3,3],math.Vec3.Y.scale(0.5),0.12)
+    assert (joint.weights[0]-joint.weights[1]).abs()<0.001
+    assert (joint.weights[0]+joint.weights[1]+joint.weights[2]-1.0).abs()<0.00001
+}
+
+test "quadruped gait plants the diagonal pair and follows wing and tail controls" {
+    let s=canvas(sample_image(true),1.2)
+    s.oval("Body",0,12.0,8.0,0.0,4.0,4.0,7.0)
+    s.oval("Head",0,12.0,5.0,6.0,3.0,3.0,3.0)
+    s.oval("Foreleg",0,15.0,14.0,5.0,1.0,6.0,1.0)
+    s.oval("Foreleg 2",0,9.0,14.0,5.0,1.0,6.0,1.0)
+    s.oval("Hindleg",0,15.0,14.0,-5.0,1.0,6.0,1.0)
+    s.oval("Hindleg 2",0,9.0,14.0,-5.0,1.0,6.0,1.0)
+    s.oval("Wing",0,17.0,5.0,2.0,4.0,1.0,2.0)
+    s.oval("Tail",0,12.0,8.0,-9.0,1.0,1.0,5.0)
+    let spec=draft_skeleton(s)
+    let errors: Vec<str> = []
+    let .Some(rig)=assemble_rig(s,spec,0.0,mut errors) else { assert false
+        return }
+    assert rig.clips.len()==4
+    let world=hierarchy(rig,performance(rig,rig.clips[1],0.25))
+    for name in ["Foot.L","Fore.Foot.R"] {
+        let a=creature_joint(rig,name)
+        assert (world[a].pos.y-rig.joints[a].rest.y).abs()<0.0001
+    }
+    for name in ["Foot.R","Fore.Foot.L"] {
+        let a=creature_joint(rig,name)
+        assert world[a].pos.y-rig.joints[a].rest.y>0.01
+    }
+    let flap=performance(rig,rig.clips[3],0.25)
+    assert flap[creature_joint(rig,"Wing.0.6.L")].rot.z>0.12
+    assert flap[creature_joint(rig,"Tail.0.7.L")].rot.y>0.04
+    let trot=performance(rig,rig.clips[1],0.25)
+    let bend=creature_joint(rig,"Bend.Shin.R")
+    let knee=creature_joint(rig,"Shin.R")
+    let half=trot[bend].rot
+    assert half.mul(half).dot(trot[knee].rot)>0.9999
+}
+
+test "additional arms extend a humanoid without replacing the main pair" {
+    let s=canvas(sample_image(true),1.0)
+    s.oval("Torso",0,12.0,8.0,0.0,4.0,4.0,2.0)
+    s.oval("Extra arm",0,18.0,12.0,-1.0,1.0,4.0,1.0)
+    s.oval("Extra arm 2",0,6.0,12.0,-1.0,1.0,4.0,1.0)
+    s.oval("Leg",0,13.0,17.0,0.0,1.0,6.0,1.0)
+    s.oval("Leg 2",0,11.0,17.0,0.0,1.0,6.0,1.0)
+    let spec=draft_skeleton(s)
+    let errors: Vec<str> = []
+    let .Some(rig)=assemble_rig(s,spec,0.0,mut errors) else { assert false
+        return }
+    assert has_joint(spec,"Hand.L")
+    let id=creature_joint(rig,"ExtraArm.0.1.L")
+    let other=creature_joint(rig,"ExtraArm.0.2.R")
+    let p=performance(rig,rig.clips[1],0.0)
+    assert p[id].rot.x*p[other].rot.x<0.0
+    assert rig.skin[1][0].ids[0]==id
+}

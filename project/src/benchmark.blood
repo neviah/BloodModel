@@ -1,0 +1,122 @@
+namespace bloodmodel
+
+// Renderers may use different margins and resolutions. Both silhouettes are
+// sampled in the same frame, with the union width retained (no crop to target).
+@derive(std.Json)
+pub struct ViewScore {
+    iou: f32
+    precision: f32
+    recall: f32
+    boundary_f1: f32
+    rgb_mae: f32
+    height: u64
+    width: u64
+}
+
+priv struct EvalFrame {
+    mask:Vec<bool>
+    rgb:Vec<u32>
+    w:u64
+    h:u64
+}
+
+priv fn aligned_frame(g:Grid,pic:image.Image,w:u64,h:u64) -> EvalFrame {
+    let b=extent(g.mask,g.w)
+    let cx=(b[0]+b[2]).to_f32()*0.5
+    let scale=(b[3]-b[1]).to_f32()/(h-8).to_f32()
+    let result=EvalFrame {w,h,mask:Vec.filled(w*h,false),rgb:Vec.filled(w*h,0)}
+    for y in 4..(h-4) {
+        let sy=b[1]+((y.to_f32()-3.5)*scale).to_u64()
+        for x in 4..(w-4) {
+            let ox=cx+(x.to_f32()+0.5-w.to_f32()*0.5)*scale
+            if ox<1.0 || ox>=g.w.to_f32()-1.0 { continue }
+            let sx=ox.to_u64()
+            if !g.mask[sy*g.w+sx] {continue}
+            let p=math.Vec2.new(sx.to_f32()-0.5,sy.to_f32()-0.5).scale(g.step)
+            result.mask[y*w+x]=true
+            result.rgb[y*w+x]=swatch(pic,std.num.min(pic.w.to_u64()-1,p.x.to_u64()),std.num.min(pic.h.to_u64()-1,p.y.to_u64()))
+        }
+    }
+    move result
+}
+
+priv fn contour_of(a:EvalFrame) -> Vec<bool> {
+    let edge=Vec.filled(a.w*a.h,false)
+    for i in a.w..(edge.len()-a.w) {
+        if a.mask[i] && !(a.mask[i-1] && a.mask[i+1] && a.mask[i-a.w] && a.mask[i+a.w]) {
+            edge[i]=true
+        }
+    }
+    move edge
+}
+
+// Matched within a Euclidean radius of three pixels at 512 pixels in height.
+priv fn boundary_hits(a:Vec<bool>,b:Vec<bool>,w:u64) -> f32 {
+    let seen:u64=0
+    let count:u64=0
+    for i in 0..a.len() {
+        if !a[i] {continue}
+        count+=1
+        let hit=false
+        for dy in 0..7 {
+            for dx in 0..7 {
+                let d=(dx.to_f32()-3.0).abs()
+                let e=(dy.to_f32()-3.0).abs()
+                if d*d+e*e<=9.0 && b[i+dy*w+dx-3*w-3] {hit=true}
+            }
+        }
+        if hit {seen+=1}
+    }
+    seen.to_f32()/std.num.max(1,count).to_f32()
+}
+
+priv fn compare_frames(a:EvalFrame,b:EvalFrame,mut proof:image.Image) -> ViewScore {
+    let hits:u64=0
+    let plus:u64=0
+    let missing:u64=0
+    let error:f64=0.0
+    for i in 0..a.mask.len() {
+        let tint:u32=0xf1f4f9
+        if a.mask[i] && b.mask[i] {
+            hits+=1
+            let d=channels(a.rgb[i]).sub(channels(b.rgb[i]))
+            error+=(d.x.abs()+d.y.abs()+d.z.abs()).to_f64()/3.0
+            tint=0x2f3b5a
+        } else if a.mask[i] {missing+=1;tint=0x049089}
+        else if b.mask[i] {plus+=1;tint=0xe46848}
+        atlas_pixel(mut proof,i%a.w,i/a.w,tint)
+    }
+    let ea=contour_of(a)
+    let eb=contour_of(b)
+    let p=boundary_hits(eb,ea,a.w)
+    let r=boundary_hits(ea,eb,a.w)
+    let total=std.num.max(1,hits+plus+missing)
+    ViewScore {width:a.w,height:a.h-8,iou:hits.to_f32()/total.to_f32(),
+        precision:hits.to_f32()/std.num.max(1,hits+plus).to_f32(),recall:hits.to_f32()/std.num.max(1,hits+missing).to_f32(),
+        boundary_f1:2.0*p*r/std.num.max(0.0000001,p+r),
+        rgb_mae:((error+255.0*(plus+missing).to_f64())/total.to_f64()).to_f32()}
+}
+
+priv fn frame_width(g:Grid) -> u64 {
+    let b=extent(g.mask,g.w)
+    10+512*(b[2]-b[0])/(b[3]-b[1])
+}
+
+priv fn benchmark_view(pic:image.Image,subject:image.Image,stem:str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,image.Error } {
+    let a=grid_for(pic,1536.0)
+    let b=grid_for(subject,1536.0)
+    if (!segment(mut a,pic,675.0,false) && !segment(mut a,pic,-35000.0,false)) ||
+        (!segment(mut b,subject,675.0,false) && !segment(mut b,subject,-35000.0,false)) {
+        std.sys.Stdio.eprintln("Provide a single foreground with a margin on a transparent or solid background.")
+        return false
+    }
+    let w=std.num.max(frame_width(a),frame_width(b))
+    if w>4096 {return false}
+    let h:u64=520
+    let proof=image.Image {w:w.to_u32(),h:h.to_u32(),pixels:Vec.filled(w*h*4,255)}
+    let score=compare_frames(aligned_frame(a,pic,w,h),aligned_frame(b,subject,w,h),mut proof)
+    text_file("$stem.score.json",std.json.encode(score))?
+    std.sys.Fs.write_atomic("$stem.score.png",image.png_encode(proof)?)?
+    true
+}

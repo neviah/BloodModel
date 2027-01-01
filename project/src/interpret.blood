@@ -1,0 +1,201 @@
+namespace bloodmodel
+
+// Infer editable cross sections in picture coordinates. Runs closest to the
+// centreline supply the torso, while sustained gaps indicate separate limbs.
+@derive(Copy)
+priv struct Section { y:f32, l:f32, r:f32, a:f32, b:f32, split:bool }
+
+priv fn section_of(strip:Vec<u64>,mid:f32) -> Section {
+    let n=strip.len()
+    let s=Section {y:strip[0].to_f32(),l:strip[1].to_f32(),r:strip[n-2].to_f32(),a:mid,b:mid,split:true}
+    for k in 0..((n-1)/3) {
+        let a=strip[3*k+1].to_f32()
+        let b=strip[3*k+2].to_f32()
+        if a<=mid && b>=mid { s.a=a; s.b=b; s.split=false; break }
+        if b<mid { s.a=b }
+        if a>mid { s.b=a; break }
+    }
+    s
+}
+
+// Sample across the part, rejecting outlines by voting in quantized RGB.
+priv fn section_paint(pic:image.Image,rows:Vec<Vec<f32>>) -> Vec<u32> {
+    let votes:Vec<u64> = Vec.filled(512,0)
+    let sums=Vec.filled(512,math.Vec3.ZERO)
+    let winner:u64=0
+    for r in rows {
+        for k in 1..10 {
+            let x=std.num.max(0.0,r[0]+r[3]*(k.to_f32()-5.0)*0.16)
+            let c=swatch(pic,std.num.min(pic.w.to_u64()-1,x.to_u64()),std.num.min(pic.h.to_u64()-1,r[1].to_u64()))
+            let id=((c/2097152)*64+((c/8192)%8)*8+(c/32)%8).to_u64()
+            votes[id]+=1
+            sums[id]=sums[id].add(channels(c))
+            if votes[id]>votes[winner] {winner=id}
+        }
+    }
+    let rgb=sums[winner].scale(1.0/votes[winner].to_f32())
+    [rgb.x.round().to_u32(),rgb.y.round().to_u32(),rgb.z.round().to_u32()]
+}
+
+priv fn inferred_piece(mut design:Recipe,pic:image.Image,name:str,rows:Vec<Vec<f32>>) {
+    if rows.len()<2 {return}
+    design.parts.push(Piece {name:name.clone(),kind:"loft",paint:section_paint(pic,rows),rows:rows.clone()})
+}
+
+priv fn cross_row(mut rows:Vec<Vec<f32>>,y:f32,l:f32,r:f32,depth:f32,z:f32) {
+    if r-l<0.9 {return}
+    let radius=(r-l)*0.5
+    rows.push([(l+r)*0.5,y,z,radius,std.num.max(0.6,std.num.min(radius,depth))])
+}
+
+priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
+    let info=scan(pic,g,"inferred")
+    let design=Recipe {width:pic.w,height:pic.h,metres:if figure {1.8} else {1.0},parts:[]}
+    let h=(info.bounds[3]-info.bounds[1]).to_f32()
+    let mid=(info.bounds[0]+info.bounds[2]).to_f32()*0.5
+    let count:f32=0.0
+    let sum:f32=0.0
+    // Centre from feet or base, so a unilateral accessory has less influence.
+    for i in (info.strips.len()*7/8)..info.strips.len() {
+        let t=info.strips[i]
+        if t.len()<4 {continue}
+        sum+=(t[1]+t[t.len()-2]).to_f32()*0.5
+        count+=1.0
+    }
+    if count>0.0 {mid=sum/count}
+    let spans:Vec<Section> = []
+    for t in info.strips {
+        if t.len()>=4 { spans.push(section_of(t,mid)) }
+    }
+    let n=spans.len()
+    if n<4 || (figure && n<24) {return .None}
+    let body:Vec<Vec<f32>> = []
+    if !figure {
+        for s in spans {cross_row(mut body,s.y,s.l,s.r,h,0.0)}
+        inferred_piece(mut design,pic,"Body",body)
+        if design.parts.is_empty() {return .None}
+        return .Some(move design)
+    }
+    let hip=n*6/10
+    let k=n-1
+    while k>n*4/10 && spans[k].split {k-=1}
+    if k>n*4/10 && k<n*9/10 {hip=k}
+    let neck=n/5
+    let best:f32=-1.0
+    for i in (n/9)..std.num.min(hip-3,n*54/100) {
+        let a=spans[i]
+        if a.split || a.b-a.a<h*0.04 {continue}
+        let upper=spans[i-n/12]
+        let lower=spans[i+n/12]
+        let narrow=(upper.r-upper.l+lower.r-lower.l)*0.5/(a.b-a.a)
+        if narrow>best {best=narrow;neck=i}
+    }
+    // Pronounced head-to-neck transition, including flanking hair.
+    let head:Vec<Vec<f32>> = []
+    let top:Vec<Vec<f32>> = []
+    let legs:Vec<Vec<f32>> = []
+    let base=std.num.max(0.045*h,(spans[hip].r-spans[hip].l)*0.5)
+    let chest=std.num.min(h*0.19,base)
+    let hem=std.num.max(neck+3,hip)
+    let wrist=std.num.max(neck+2,hem-1)
+    let crown:u64=0
+    while crown<neck && spans[crown].split {crown+=1}
+    if crown+1>=neck {return .None}
+    let skull=spans[neck].y-spans[crown].y
+    let radius=std.num.min(skull*0.59,h*0.22)
+    for i in 0..(neck+1) {
+        let a=spans[i]
+        if a.split {continue}
+        let t=(a.y-spans[crown].y)/skull
+        let round=std.f32.sqrt(0.035+3.86*t*(1.0-t))
+        let profile=if crown>0 && t<0.34 || t>0.84 {skull*(0.09+0.54*round)} else {h}
+        let center=(a.a+a.b)*0.5
+        cross_row(mut head,a.y,std.num.max(a.l,center-profile),std.num.min(a.r,center+profile),
+            radius*round,0.03*skull*t)
+    }
+    if head.len()<2 {return .None}
+    for i in (neck-1)..(hem+1) {
+        let a=spans[i]
+        let q=(i+1-neck).to_f32()/(hem-neck+1).to_f32()
+        let span=chest*(0.87+0.13*q)
+        let dome=std.f32.sqrt(0.40+2.4*q*(1.0-q))
+        cross_row(mut body,a.y,std.num.max(a.l,mid-span),std.num.min(a.r,mid+span),chest*0.72*dome,0.0)
+        if i+2<hem && !a.split && (a.a-a.l>0.018*h || a.r-a.b>0.018*h) {wrist=i+1}
+    }
+    inferred_piece(mut design,pic,"Head",head)
+    inferred_piece(mut design,pic,"Torso",body)
+    for side in 0..2 {
+        top=[]
+        legs=[]
+        let arms:Vec<Vec<f32>> = []
+        let hands:Vec<Vec<f32>> = []
+        let boots:Vec<Vec<f32>> = []
+        let suffix=if side==0 {""} else {" 2"}
+        for i in 0..crown {
+            let a=spans[i]
+            if side==0 {cross_row(mut top,a.y,a.l,a.a,h*0.05,0.0)}
+            else {cross_row(mut top,a.y,a.b,a.r,h*0.05,0.0)}
+        }
+        if !top.is_empty() {
+            let width=top[top.len()-1][3]*2.0
+            for i in crown..(crown+1+(neck-crown)/3) {
+                let a=spans[i]
+                let left=if side==0 {a.l} else {a.r-width}
+                cross_row(mut top,a.y,left,left+width,h*0.04,-0.018*h)
+            }
+        }
+        inferred_piece(mut design,pic,"Ear$suffix",top)
+        let strand:Vec<Vec<f32>> = []
+        let trailing:Vec<Vec<f32>> = []
+        let start=neck-(neck-crown)/4
+        let shoulder=neck
+        for i in start..(neck+(hem-neck)*2/5) {
+            let a=spans[i]
+            let gap=if side==0 {a.a-a.l} else {a.r-a.b}
+            if i>neck && (a.split || gap<0.012*h) {break}
+            let width=std.num.min(0.105*h,std.num.max(0.04*h,gap))
+            let left=if side==0 {a.l} else {a.r-width}
+            cross_row(mut strand,a.y,left,left+width,h*0.047,-0.036*h)
+            if i>neck {shoulder=i}
+        }
+        if shoulder>=neck+2 {
+            inferred_piece(mut design,pic,"Side tail$suffix",strand)
+        } else {shoulder=neck}
+        let end=std.num.max(hem-2,wrist)
+        let split=std.num.max(neck+1,end-(end-neck)/5-1)
+        for i in shoulder..(end+1) {
+            let a=spans[i]
+            let outer=if side==0 {mid-a.l} else {a.r-mid}
+            let mirror=if side==0 {a.r-mid} else {mid-a.l}
+            let span=std.num.min(outer,std.num.max(chest*1.23,mirror+0.01*h))
+            if outer>span+h*0.012 {
+                let edge=if side==0 {a.l} else {mid+span-h*0.027}
+                cross_row(mut trailing,a.y,edge,edge+(outer-span)+h*0.027,h*0.02,-h*0.062)
+            }
+            let thick=std.num.min(0.105*h,std.num.max(0.043*h,span-chest*0.80))
+            let left=if side==0 {mid-span} else {mid+span-thick}
+            let right=left+thick
+            if i<=split {cross_row(mut arms,a.y,left,right,chest*0.46,-h*0.008)}
+            if i>=split {
+                let round=std.f32.sqrt(1.0-0.92*((i-split).to_f32()/(end-split).to_f32()))
+                let inset=thick*0.5*(1.0-round)
+                cross_row(mut hands,a.y,left+inset,right-inset,chest*0.46*round,-h*0.008)
+            }
+        }
+        inferred_piece(mut design,pic,"Scarf tail$suffix",trailing)
+        inferred_piece(mut design,pic,"Sleeve$suffix",arms)
+        inferred_piece(mut design,pic,"Hand$suffix",hands)
+        let boot=hip+(n-hip)*2/3
+        for i in (hip-1)..n {
+            let a=spans[i]
+            let left=if side==0 {a.l} else if a.split {a.b} else {mid}
+            let right=if side==0 {if a.split {a.a} else {mid}} else {a.r}
+            if i<=boot {cross_row(mut legs,a.y,left,right,h*0.07,0.0)}
+            if i>=boot {cross_row(mut boots,a.y,left,right,h*0.105,0.02*h)}
+        }
+        inferred_piece(mut design,pic,"Leg$suffix",legs)
+        inferred_piece(mut design,pic,"Boot$suffix",boots)
+    }
+    if design.parts.len()<6 {return .None}
+    .Some(move design)
+}

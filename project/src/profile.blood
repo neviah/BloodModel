@@ -1,0 +1,200 @@
+namespace bloodmodel
+
+// Infer a left-facing profile. Measure distinct ground supports along a
+// horizontal slice, then bridge their roots to recover the belly contour.
+@derive(std.Json)
+pub struct BodyPlan {
+    family:str
+    support_y:f32
+    spans:Vec<Vec<f32>>
+    axes:Vec<f32>
+    mirrored_pairs:u64
+}
+
+priv fn body_plan(g:Grid) -> BodyPlan {
+    let b=extent(g.mask,g.w)
+    let h=b[3]-b[1]
+    let w=b[2]-b[0]
+    let plan=BodyPlan {family:"axial",support_y:0.0,spans:[],axes:[],mirrored_pairs:0}
+    let best:f32=0.0
+    for band in 0..10 {
+        let y=b[1]+(h-1)*(72+band*2)/100
+        let spans:Vec<Vec<f32>> = []
+        let x=b[0]
+        while x<b[2] {
+            if !g.mask[y*g.w+x] {x+=1;continue}
+            let start=x
+            while x<b[2] && g.mask[y*g.w+x] {x+=1}
+            if x-start<std.num.max(2,w/80) || x-start>w/3 {continue}
+            let hit=false
+            for j in (b[3]-std.num.max(1,h/12))..b[3] {
+                for k in start..x {if g.mask[j*g.w+k] {hit=true;break}}
+                if hit {break}
+            }
+            if hit {spans.push([(start-1).to_f32()*g.step,(x-1).to_f32()*g.step])}
+        }
+        let n=spans.len()
+        if n<2 || n>8 {continue}
+        let spread=(spans[n-1][0]-spans[0][1])/(w.to_f32()*g.step)
+        let score=n.to_f32()+spread-0.004*(band.to_f32()-5.0).abs()
+        if score>best {
+            best=score
+            plan.spans=move spans
+            plan.support_y=(y.to_f32()-0.5)*g.step
+        }
+    }
+    let left=(b[0]-1).to_f32()*g.step
+    let length=w.to_f32()*g.step
+    if !plan.spans.is_empty() {
+        let n=plan.spans.len()
+        plan.mirrored_pairs=n
+        plan.family=if n==2 {"quadruped"} else {"many-legged"}
+        let x=plan.spans[0][0]
+        let z=plan.spans[n-1][1]
+        plan.axes=[left, std.num.max(left+0.08*length,x-0.03*length),
+            std.num.min(left+0.94*length,z+0.06*length),left+length]
+    } else {plan.axes=[left,left+0.23*length,left+0.68*length,left+length]}
+    move plan
+}
+
+priv fn profile_recipe(pic:image.Image,g:Grid,plan:BodyPlan) -> Option<Recipe> {
+    let b=extent(g.mask,g.w)
+    let h=(b[3]-b[1]).to_f32()*g.step
+    let length=plan.axes[3]-plan.axes[0]
+    if h<10.0 || length<25.0 {return .None}
+    let design=Recipe {width:pic.w,height:pic.h,metres:1.25,parts:[]}
+    let legged=plan.mirrored_pairs>0
+    let depth=std.num.min(0.195*h,0.14*length)
+    let floor=(b[3]-1).to_f32()*g.step
+    let top=(b[1]-1).to_f32()*g.step
+    let belly=top+0.64*h
+    if legged {
+        let total:f32=0.0
+        let count:f32=0.0
+        for j in 1..plan.spans.len() {
+            let mid=(plan.spans[j-1][1]+plan.spans[j][0])*0.5
+            let x=std.num.min(g.w-2,(mid/g.step).to_u64()+1)
+            let y=b[3]-1
+            while y>b[1] && !g.mask[y*g.w+x] {y-=1}
+            total+=y.to_f32()*g.step
+            count+=1.0
+        }
+        belly=std.num.max(top+0.42*h,std.num.min(top+0.76*h,total/count))
+    }
+    for segment_id in 0..3 {
+        let rings:Vec<Vec<f32>> = []
+        let paint:Vec<Vec<f32>> = []
+        let name=if segment_id==0 {"Head"} else if segment_id==2 {"Tail"} else if legged {"Body"} else {"Axial trunk"}
+        let l=plan.axes[segment_id]
+        let r=plan.axes[segment_id+1]
+        // Overlap the rounded cranium and shoulders. End the head behind
+        // the foreleg centre so a bent neck does not open a flat crack.
+        if legged && segment_id==0 { r=std.num.min(plan.axes[2]-g.step,plan.spans[0][1]) }
+        if r-l<1.0 {return .None}
+        for j in 0..=32 {
+            let sx=l+(r-l)*j.to_f32()/32.0
+            let x=std.num.min(b[2]-1,std.num.max(b[0],(sx/g.step).to_u64()+1))
+            let a=b[1]
+            while a<b[3] && !g.mask[a*g.w+x] {a+=1}
+            if a==b[3] {continue}
+            let z=b[3]-1
+            while z>a && !g.mask[z*g.w+x] {z-=1}
+            let y0=(a-1).to_f32()*g.step
+            let y1=z.to_f32()*g.step
+            if legged && segment_id==0 {
+                let lower=std.num.min(belly,top+0.55*h)
+                let end=a
+                while end<z && g.mask[(end+1)*g.w+x] {end+=1}
+                if end+2<z && end-a>4 { y1=end.to_f32()*g.step }
+                y1=std.num.max(y0+g.step,std.num.min(y1,lower))
+                let tuck=smooth_unit((sx-plan.axes[1])/(r-plan.axes[1]))
+                y1-=0.24*tuck*(y1-y0)
+            }
+            if legged && segment_id==1 {
+                if y1>belly+0.06*h {y1=std.num.max(y0+g.step,belly)}
+                let root=smooth_unit((sx-l)/(plan.spans[0][1]-l))
+                y0=std.num.max(y0,(1.0-root)*(belly-0.32*h)+root*y0)
+                y0=std.num.min(y1-g.step,y0)
+            }
+            let cy=(y0+y1)*0.5
+            let radius=std.num.max(0.5,(y1-y0)*0.5)
+            let rz=std.num.max(0.5,std.num.min(depth,0.88*radius))
+            if segment_id==0 && legged {
+                let u=(sx-l)/(r-l)
+                let dome=std.f32.sqrt(std.num.max(0.02,1.0-(2.0*u-1.0)*(2.0*u-1.0)))
+                rz=std.num.min(rz,depth*1.15*dome)
+            }
+            let ring:Vec<f32> = []
+            for k in 0..24 {
+                let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/24.0)
+                ring.push(sx)
+                ring.push(cy-cs*radius)
+                ring.push(rz*sn)
+            }
+            rings.push(move ring)
+            paint.push([sx,cy,0.0,rz,rz])
+        }
+        if rings.len()<2 {return .None}
+        design.parts.push(Piece {kind:"rings",name:name.clone(),paint:section_paint(pic,paint),rows:move rings})
+    }
+    for i in 0..plan.spans.len() {
+        let span=plan.spans[i]
+        let center=(span[0]+span[1])*0.5
+        let width=span[1]-span[0]
+        let label=if i==0 {"Foreleg"} else if i+1==plan.spans.len() {"Hindleg"} else {"Midleg $i"}
+        for side in [1.0f32,-1.0] {
+            let rows:Vec<Vec<f32>> = []
+            let offset=side*depth*0.57
+            let start=belly-0.18*h
+            for j in 0..=18 {
+                let y=start+(floor-start)*j.to_f32()/18.0
+                let line=std.num.min(b[3]-1,(y/g.step).to_u64()+1)
+                let x=std.num.min(b[2]-1,(center/g.step).to_u64()+1)
+                let lo=x
+                let hi=x
+                while lo>b[0] && g.mask[line*g.w+lo-1] {lo-=1}
+                while hi<b[2] && g.mask[line*g.w+hi] {hi+=1}
+                let radius=width*0.5
+                let cx=center
+                if y>belly && hi>lo+1 && (hi-lo).to_f32()*g.step<width*2.0 {
+                    radius=0.5*(hi-lo).to_f32()*g.step
+                    cx=((lo+hi).to_f32()*0.5-1.0)*g.step
+                }
+                if y<belly {radius*=1.22}
+                rows.push([cx,y,offset,radius,std.num.min(0.5*depth,radius)])
+            }
+            inferred_piece(mut design,pic,if side>0.0 {label.clone()} else {"$label far"},rows)
+        }
+    }
+    .Some(move design)
+}
+
+priv fn face_forward(mut s:Scene) {
+    // Profile camera looks at +Z. After projection restore canonical +Z forward.
+    for p in mut s.parts {
+        for q in mut p.points { q=math.Vec3.new(q.z,q.y,-q.x) }
+        for q in mut p.baked_normals { q=math.Vec3.new(q.z,q.y,-q.x) }
+    }
+}
+
+priv fn axial_skeleton(s:Scene) -> RigSpec {
+    let spec=RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
+    for p in s.parts {
+        if p.name!="Axial trunk" {continue}
+        let b=picture_bounds(s,p)
+        let path=attachment_path(s,p,b.hi,false,6)
+        let parent=""
+        let ids:Vec<str> = []
+        for j in 0..path.len() {
+            let label=if j==0 {"Head"} else {"Axial.$j"}
+            place(mut spec,label,parent,path[j],"bone")
+            parent=label.clone()
+            ids.push(label.clone())
+        }
+        rule(mut spec,p.name,ids,"ribbon",1.0)
+        rule(mut spec,"Head",["Head"],"rigid",1.0)
+        rule(mut spec,"Tail",["Axial.6"],"rigid",1.0)
+    }
+    spec.clips.push(ClipSpec {name:"Swim",style:"swim",seconds:1.65,intensity:0.85,wind:0.0,tracks:[]})
+    move spec
+}

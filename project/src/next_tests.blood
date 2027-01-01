@@ -1,0 +1,27 @@
+namespace bloodmodel
+
+test "terrain interpolates knots and wraps through negative phases" {
+    let elevations:Vec<f32> = [0.0,0.01,0.0,-0.01]
+    assert ground_height(elevations,0.25)==0.01
+    assert ground_height(elevations,-0.25)==ground_height(elevations,0.75)
+    assert (ground_height(elevations,0.99999)-ground_height(elevations,0.00001)).abs()<0.00001
+}
+
+test "unequal front and back radii form a closed volume and retain colors when grouped" {
+    let scene=canvas(sample_image(true),1.6)
+    let rows:Vec<Vec<f32>> = [[12.0,4.0,0.0,3.0,5.0,2.0],[12.0,17.0,0.0,3.0,4.0,1.0]]
+    assert scene.sectioned("Upper",0x332211,rows)
+    assert scene.sectioned("Lower",0xfefefe,rows)
+    let mesh=scene.parts[0]
+    assert mesh.valid()
+    assert mesh.points[10].z> -mesh.points[30].z
+    let n=mesh.points.len()
+    let rig=Armature {}
+    let split=isolate_contacts(scene)
+    assert !split[0] && split[1]
+    group_draws(mut scene,mut rig,[false,false])
+    assert scene.parts.len()==1
+    assert scene.parts[0].colors.len()==2*n
+    assert scene.parts[0].colors[0].x<scene.parts[0].colors[n].x
+    assert scene.parts[0].valid()
+}

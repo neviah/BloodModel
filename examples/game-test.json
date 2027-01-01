@@ -1,0 +1,521 @@
+{
+  "label": "game-test",
+  "view": "front",
+  "reference": "lumi.png",
+  "referenceSha256": "bacf9aa6e53e8925d19329180aa3f97e303f863b9987dd9e27158f278b831a97",
+  "environment": {
+    "node": "v24.24.0",
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i5-8300H CPU @ 2.30GHz",
+    "scorerSha256": "41005f44d0a6bcc01c6400b6bd2763e78c50b4a7446fe2af872e4836a0ff2aa6",
+    "hostSha256": "dfa5bd95126f5378da535e515c8b2011cf0df9e73aff7b09114eaa33c4418bda"
+  },
+  "renderer": "Default scene, neutral pose, orthographic 768px square. Opaque unlit vertex and base colors only.",
+  "models": [
+    {
+      "file": "lumi-studio5.glb",
+      "kind": "glb",
+      "bytes": 7843088,
+      "sha256": "d472a8019b6449d436f79dffce679d8a1f301919f18eba86bb10b98c2b6bcc51",
+      "vertices": 77774,
+      "triangles": 154728,
+      "meshes": 205,
+      "primitives": 205,
+      "joints": 124,
+      "clips": [
+        {
+          "name": "Idle",
+          "durationSeconds": 3.6,
+          "channels": 93,
+          "changingChannels": 89,
+          "keySamples": 10137,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Wave",
+          "durationSeconds": 3.2,
+          "channels": 98,
+          "changingChannels": 97,
+          "keySamples": 9506,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Stroll",
+          "durationSeconds": 1.6,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 4312,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Walk",
+          "durationSeconds": 1.2,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 3256,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Brisk walk",
+          "durationSeconds": 1,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 2728,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Jog",
+          "durationSeconds": 0.9,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 2604,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Run",
+          "durationSeconds": 0.733333,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 2139,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Sprint",
+          "durationSeconds": 0.6,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 1767,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Bow",
+          "durationSeconds": 2.8,
+          "channels": 93,
+          "changingChannels": 89,
+          "keySamples": 7905,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Dialogue",
+          "durationSeconds": 3,
+          "channels": 91,
+          "changingChannels": 90,
+          "keySamples": 8281,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        }
+      ],
+      "warnings": [],
+      "softwareRaster": {
+        "warmup": 2,
+        "ms": [
+          187.0408,
+          154.2855,
+          151.9455,
+          149.2694,
+          139.6341,
+          132.1478,
+          138.7465
+        ],
+        "medianMs": 149.2694
+      },
+      "render": "generated/game-test-0.png",
+      "score": {
+        "iou": 0.94929445,
+        "precision": 0.9795675,
+        "recall": 0.96847117,
+        "boundary_f1": 0.80623794,
+        "rgb_mae": 45.028847,
+        "height": 512,
+        "width": 298
+      },
+      "proof": "generated/game-test-0.score.png"
+    },
+    {
+      "file": "lumi-studio5.game.glb",
+      "kind": "glb",
+      "bytes": 2617272,
+      "sha256": "9efdc1e243bc4991f2ba1d2d9d769922ca89358f07bca5ab5bf3f7064ac3bba8",
+      "vertices": 16410,
+      "triangles": 32000,
+      "meshes": 205,
+      "primitives": 205,
+      "joints": 124,
+      "clips": [
+        {
+          "name": "Idle",
+          "durationSeconds": 3.6,
+          "channels": 93,
+          "changingChannels": 89,
+          "keySamples": 10137,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Wave",
+          "durationSeconds": 3.2,
+          "channels": 98,
+          "changingChannels": 97,
+          "keySamples": 9506,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Stroll",
+          "durationSeconds": 1.6,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 4312,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Walk",
+          "durationSeconds": 1.2,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 3256,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Brisk walk",
+          "durationSeconds": 1,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 2728,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Jog",
+          "durationSeconds": 0.9,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 2604,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Run",
+          "durationSeconds": 0.733333,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 2139,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Sprint",
+          "durationSeconds": 0.6,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 1767,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Bow",
+          "durationSeconds": 2.8,
+          "channels": 93,
+          "changingChannels": 89,
+          "keySamples": 7905,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Dialogue",
+          "durationSeconds": 3,
+          "channels": 91,
+          "changingChannels": 90,
+          "keySamples": 8281,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        }
+      ],
+      "warnings": [],
+      "softwareRaster": {
+        "warmup": 2,
+        "ms": [
+          148.124,
+          140.8878,
+          148.4429,
+          154.5736,
+          147.1265,
+          145.5632,
+          182.9777
+        ],
+        "medianMs": 148.124
+      },
+      "render": "generated/game-test-1.png",
+      "score": {
+        "iou": 0.9492416,
+        "precision": 0.98098725,
+        "recall": 0.96703255,
+        "boundary_f1": 0.8089914,
+        "rgb_mae": 44.96682,
+        "height": 512,
+        "width": 298
+      },
+      "proof": "generated/game-test-1.score.png"
+    },
+    {
+      "file": "lumi-studio5.distance.glb",
+      "kind": "glb",
+      "bytes": 1506896,
+      "sha256": "e3900e32551403f652147b1b03b5c7869e131627d13f37f40f1a50da93ffd0d8",
+      "vertices": 3410,
+      "triangles": 6000,
+      "meshes": 205,
+      "primitives": 205,
+      "joints": 124,
+      "clips": [
+        {
+          "name": "Idle",
+          "durationSeconds": 3.6,
+          "channels": 93,
+          "changingChannels": 89,
+          "keySamples": 10137,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Wave",
+          "durationSeconds": 3.2,
+          "channels": 98,
+          "changingChannels": 97,
+          "keySamples": 9506,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Stroll",
+          "durationSeconds": 1.6,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 4312,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Walk",
+          "durationSeconds": 1.2,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 3256,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Brisk walk",
+          "durationSeconds": 1,
+          "channels": 88,
+          "changingChannels": 85,
+          "keySamples": 2728,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Jog",
+          "durationSeconds": 0.9,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 2604,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Run",
+          "durationSeconds": 0.733333,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 2139,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Sprint",
+          "durationSeconds": 0.6,
+          "channels": 93,
+          "changingChannels": 68,
+          "keySamples": 1767,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Bow",
+          "durationSeconds": 2.8,
+          "channels": 93,
+          "changingChannels": 89,
+          "keySamples": 7905,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        },
+        {
+          "name": "Dialogue",
+          "durationSeconds": 3,
+          "channels": 91,
+          "changingChannels": 90,
+          "keySamples": 8281,
+          "maxEndpointDifference": {
+            "translationMetres": 0,
+            "rotationDegrees": 0,
+            "scale": 0,
+            "weights": 0
+          }
+        }
+      ],
+      "warnings": [],
+      "softwareRaster": {
+        "warmup": 2,
+        "ms": [
+          170.566,
+          127.3341,
+          134.2024,
+          129.4692,
+          114.4459,
+          114.4941,
+          118.3802
+        ],
+        "medianMs": 127.3341
+      },
+      "render": "generated/game-test-2.png",
+      "score": {
+        "iou": 0.93438727,
+        "precision": 0.9876616,
+        "recall": 0.94542307,
+        "boundary_f1": 0.66703314,
+        "rgb_mae": 48.681427,
+        "height": 512,
+        "width": 298
+      },
+      "proof": "generated/game-test-2.score.png"
+    }
+  ]
+}

@@ -4,12 +4,21 @@ param(
     [string] $Recipe,
     [string] $Rig,
     [switch] $AutoRig,
+    [ValidateSet('figure','object','creature')][string] $Infer,
+    [switch] $Complete,
+    [switch] $Profile,
+    [switch] $Batch,
+    [string] $Terrain,
+    [switch] $Pbr,
+    [switch] $Game,
+    [ValidateRange(4,10000000)][int] $Lod,
     [switch] $Detail,
     [switch] $Refine,
     [string] $Speech,
     [switch] $Engines,
     [switch] $BuildNative,
     [switch] $Live,
+    [switch] $Studio,
     [switch] $BuildLive,
     [switch] $SetupLive,
     [string] $Name,
@@ -30,6 +39,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if ($Infer) {
+    if ($Recipe -or $Design -ne 'auto' -or $Study -or $Pose) {throw 'Use -Infer with the image, without a separate design, recipe or study.'}
+    $Design=$Infer
+    $Texture=$true
+}
+if ($Complete -and ($Design -ne 'figure' -or $Recipe)) {throw '-Complete requires -Infer figure.'}
+if ($Terrain -and !$AutoRig -and !$Rig) {throw 'Supply -AutoRig or -Rig for terrain.'}
+if ($Profile -and !$Recipe) {throw 'Use -Profile on a left-facing recipe. -Infer creature sets it automatically.'}
+if (($Design -eq 'creature' -or $Profile) -and ($Side -or $Back -or $Detail -or $Speech)){throw 'Use one left-facing image for a profile.'}
+if ($Game -and $Lod) {throw 'Choose -Game for three models or -Lod for one target.'}
+if (($Game -or $Pbr -or $Lod) -and ($Study -or $Pose -or (!$Recipe -and $Design -eq 'auto'))) {throw 'Use mesh options on a recipe, an inferred model or a compiled design.'}
 if ($AutoRig -and $Rig) {throw 'Use either -AutoRig or -Rig.'}
 if ($AutoRig) { $Rig='auto' }
 if ($Speech) { $Detail=$true }
@@ -37,12 +57,16 @@ if (($Detail -or $Engines) -and !$Rig) {throw 'Use -Rig or -AutoRig to supply a 
 if ($Refine -and $Measure) { throw '-Refine includes fitting. Use -Measure separately.' }
 if ($Refine) { $Fit=$true }
 $advanced = $Side -or $Back -or $Texture -or $Refine
+if ($Studio -and (!$Image -or $Study -or $Pose)) { throw 'Use -Studio with a GLB export.' }
 if ($Live -and (!$Image -or !$Rig)) { throw 'Use -Live with an image, a separate-part design and -Rig.' }
 if ($Live -and !(Get-Command node -ErrorAction SilentlyContinue)) { throw 'Install Node.js 24 to package a live viewer.' }
 if (!$Image -and !$Setup -and !$Build -and !$Test -and !$SetupPose -and !$BuildLive -and !$SetupLive -and !$BuildNative) {
     Write-Host 'Drop a PNG, JPEG or WebP on bloodmodel.cmd, or run'
     Write-Host '  .\bloodmodel.cmd references\lumi.png'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Infer figure -Complete -AutoRig -Terrain designs\trail.json -Batch -Game -Live'
+    Write-Host '  .\bloodmodel.cmd creature.png -Infer creature -AutoRig -Fit -Live'
     Write-Host '  .\bloodmodel.cmd references\lumi.png lumi'
+    Write-Host '  .\bloodmodel.cmd references\lumi.png -Infer figure -Fit -AutoRig -Game -Pbr -Live -Name sketch'
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json'
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Study'
     Write-Host '  .\bloodmodel.cmd references\sprig.png -Recipe designs\sprig.json -Fit'
@@ -100,6 +124,17 @@ if ($Image) {
         if (!$Name) { $Name = "$($file.BaseName)-$Design" }
         $model = $Design
     }
+    if ($Lod) { $options += '--lod',"$Lod" }
+    if ($Complete) {$options += '--complete'}
+    if ($Profile) {$options += '--profile'}
+    if ($Terrain) {
+        $route=Get-Item -LiteralPath $Terrain
+        $options += '--terrain',$route.FullName
+        $inputs += $route.FullName
+    }
+    if ($Batch) { $options += '--batch' }
+    if ($Game) { $options += '--game' }
+    if ($Pbr) { $options += '--pbr' }
     if ($Refine) { $options += '--refine' }
     if ($Detail) { $options += '--detail' }
     if ($Speech) {
@@ -123,6 +158,12 @@ if ($Image) {
     if (!$named -and $Fit) { $Name += '-fit' }
     if (!$named -and ($Side -or $Back)) { $Name += '-views' }
     if (!$named -and $Texture) { $Name += '-baked' }
+    if (!$named -and $Complete) { $Name += '-complete' }
+    if (!$named -and $Batch) { $Name += '-batch' }
+    if (!$named -and $Terrain) { $Name += '-trail' }
+    if (!$named -and $Lod) { $Name += "-$Lod" }
+    if (!$named -and $Game) { $Name += '-levels' }
+    if (!$named -and $Pbr) { $Name += '-pbr' }
     if ($Name -match '[\\/:*?"<>|]' -or $Name -in '.', '..' -or $Name.Trim() -ne $Name) {
         throw 'Use a simple filename without a directory for -Name.'
     }
@@ -194,7 +235,7 @@ if ($Image) {
     if (!(Test-Path -LiteralPath $program)) { throw 'Run .\bloodmodel.cmd -Setup once to compile the generator.' }
     $stem = "generated\$Name"
     foreach ($suffix in '','.side','.back') {
-        foreach ($ext in 'png','glb','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
+        foreach ($ext in 'png','glb','game.glb','distance.glb','design.json','anatomy.json','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','studio.png','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
             if ("$root\$stem$suffix.$ext" -in $inputs) { throw 'Choose a different -Name to protect the input.' }
         }
     }
@@ -209,8 +250,31 @@ if ($Image) {
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
     }
     if ($Live) {
-        & node "$PSScriptRoot\live.mjs" "$stem.glb"
+        $viewerOptions=@()
+        if($Game){$viewerOptions+='--levels'}
+        & node "$PSScriptRoot\live.mjs" "$stem.glb" @viewerOptions
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    }
+    if ($Studio) {
+        $blender=$env:BLOODMODEL_BLENDER
+        if (!$blender) {
+            $cmd=Get-Command blender.exe -ErrorAction SilentlyContinue
+            if ($cmd) {$blender=$cmd.Source}
+            else {$blender='C:\Program Files\Blender Foundation\Blender 4.5\blender.exe'}
+        }
+        if (!(Test-Path -LiteralPath $blender -PathType Leaf)) {throw 'Set BLOODMODEL_BLENDER to blender.exe for the optional Cycles preview.'}
+        $env:BLENDER_USER_RESOURCES="$root\.build\blender"
+        $env:BLENDER_USER_CONFIG="$root\.build\blender\config"
+        $env:BLENDER_USER_SCRIPTS="$root\.build\blender\scripts"
+        $env:BLENDER_USER_EXTENSIONS="$root\.build\blender\extensions"
+        $env:BLENDER_USER_DATAFILES="$root\.build\blender\data"
+        $env:XDG_CACHE_HOME="$root\.build\blender\cache"
+        $env:PYTHONPYCACHEPREFIX="$root\.build\blender\pycache"
+        $env:CUDA_CACHE_DISABLE='1'
+        $env:__GL_SHADER_DISK_CACHE='0'
+        & $blender -b --factory-startup --offline-mode --disable-autoexec --python-exit-code 1 --python "$PSScriptRoot\studio.py" -- "$stem.glb" "$stem.studio.png"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Write-Host "$root\$stem.studio.png"
     }
     if ($Study) { Write-Host "$root\$stem.mask.png" }
     else { Write-Host "$root\$stem.png" }

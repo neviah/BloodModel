@@ -52,4 +52,4 @@ The second test checks the compiled solver, moving spheres, live and baked playb
 
 ## Limits
 
-The physics works on control particles. Thin fabric between them can intersect the body, and densely overlapping layers may require extra controls. The solver has no continuous triangle collision or fabric cutting. Eye shading is stylized and assumes a matched pair of upright irises. The highlights approximate studio lighting. Other engines need their own integration to react to external forces or camera changes.
+The physics works on control particles. Thin fabric between them can intersect the body, and densely overlapping layers may require extra controls. The development build checks [swept contacts](PHYSICS.md) on the control mesh. Fabric cutting is unsupported. Eye shading is stylized and assumes a matched pair of upright irises. The highlights approximate studio lighting. Other engines need their own integration to react to external forces or camera changes.

@@ -1,0 +1,318 @@
+{
+  "seed": "9135703",
+  "sampleHz": 240,
+  "baseline": "41005f44d0a6bcc01c6400b6bd2763e78c50b4a7446fe2af872e4836a0ff2aa6",
+  "current": "f8d16ad711063f5388735ed3229ec23e4269d72e4224c409aa2036e6c1c491fa",
+  "track": [
+    0,
+    0.003,
+    0.012,
+    0.017,
+    0.015,
+    0.011,
+    0.004,
+    -0.004,
+    -0.009,
+    -0.011,
+    -0.006,
+    -0.002
+  ],
+  "results": [
+    {
+      "subject": 0,
+      "input": "3d087d8d5f7b5cc058c061a1716620dca143c9ccc0189ebe14848a816de8fa36",
+      "after": {
+        "samples": 288,
+        "belt": 0.6548098,
+        "ankleMAE_mm": 0.003686,
+        "maxDrift_mm": 0.014667,
+        "front": {
+          "iou": 0.9463092,
+          "precision": 0.95061374,
+          "recall": 0.9952377,
+          "boundary_f1": 0.8795008,
+          "rgb_mae": 21.04324,
+          "height": 512,
+          "width": 200
+        },
+        "side": {
+          "iou": 0.8514121,
+          "precision": 0.92193764,
+          "recall": 0.91755974,
+          "boundary_f1": 0.48897627,
+          "rgb_mae": 58.80192,
+          "height": 512,
+          "width": 136
+        },
+        "back": {
+          "iou": 0.9463092,
+          "precision": 0.95061374,
+          "recall": 0.9952377,
+          "boundary_f1": 0.8795008,
+          "rgb_mae": 33.338627,
+          "height": 512,
+          "width": 200
+        }
+      },
+      "before": {
+        "samples": 288,
+        "belt": 0.6548098,
+        "ankleMAE_mm": 14.000002,
+        "maxDrift_mm": 0.01787,
+        "front": {
+          "iou": 0.9463092,
+          "precision": 0.95061374,
+          "recall": 0.9952377,
+          "boundary_f1": 0.8795008,
+          "rgb_mae": 21.2021,
+          "height": 512,
+          "width": 200
+        },
+        "side": {
+          "iou": 0.63753337,
+          "precision": 0.69702494,
+          "recall": 0.88193023,
+          "boundary_f1": 0.23117158,
+          "rgb_mae": 108.42745,
+          "height": 512,
+          "width": 143
+        },
+        "back": {
+          "iou": 0.9463092,
+          "precision": 0.95061374,
+          "recall": 0.9952377,
+          "boundary_f1": 0.8795008,
+          "rgb_mae": 33.447575,
+          "height": 512,
+          "width": 200
+        }
+      }
+    },
+    {
+      "subject": 1,
+      "input": "ae6faa91955439cd6039a6fad2e240b802532d017bf4191747dd676702fc4a96",
+      "after": {
+        "samples": 288,
+        "belt": 0.6548098,
+        "ankleMAE_mm": 0.003686,
+        "maxDrift_mm": 0.014667,
+        "front": {
+          "iou": 0.9101972,
+          "precision": 0.91760874,
+          "recall": 0.99120414,
+          "boundary_f1": 0.80348563,
+          "rgb_mae": 28.656252,
+          "height": 512,
+          "width": 269
+        },
+        "side": {
+          "iou": 0.77720493,
+          "precision": 0.933263,
+          "recall": 0.8229419,
+          "boundary_f1": 0.23479836,
+          "rgb_mae": 67.4448,
+          "height": 512,
+          "width": 150
+        },
+        "back": {
+          "iou": 0.9101972,
+          "precision": 0.91760874,
+          "recall": 0.99120414,
+          "boundary_f1": 0.80348563,
+          "rgb_mae": 33.378582,
+          "height": 512,
+          "width": 269
+        }
+      },
+      "before": {
+        "samples": 288,
+        "belt": 0.6548098,
+        "ankleMAE_mm": 14.000002,
+        "maxDrift_mm": 0.01787,
+        "front": {
+          "iou": 0.9101972,
+          "precision": 0.91760874,
+          "recall": 0.99120414,
+          "boundary_f1": 0.80348563,
+          "rgb_mae": 28.638128,
+          "height": 512,
+          "width": 269
+        },
+        "side": {
+          "iou": 0.77794033,
+          "precision": 0.8654044,
+          "recall": 0.88502115,
+          "boundary_f1": 0.29085356,
+          "rgb_mae": 70.1972,
+          "height": 512,
+          "width": 150
+        },
+        "back": {
+          "iou": 0.9101972,
+          "precision": 0.91760874,
+          "recall": 0.99120414,
+          "boundary_f1": 0.80348563,
+          "rgb_mae": 35.8962,
+          "height": 512,
+          "width": 269
+        }
+      }
+    },
+    {
+      "subject": 2,
+      "input": "a51239bc1f64c0367f0f4346fe6ac474671da5c904019af06eb2641b1871be83",
+      "after": {
+        "samples": 288,
+        "belt": 0.76285523,
+        "ankleMAE_mm": 0.004148,
+        "maxDrift_mm": 0.016054,
+        "front": {
+          "iou": 0.92007047,
+          "precision": 0.9268627,
+          "recall": 0.99209815,
+          "boundary_f1": 0.846956,
+          "rgb_mae": 28.411959,
+          "height": 512,
+          "width": 256
+        },
+        "side": {
+          "iou": 0.8043384,
+          "precision": 0.8787315,
+          "recall": 0.90476966,
+          "boundary_f1": 0.404345,
+          "rgb_mae": 60.198154,
+          "height": 512,
+          "width": 109
+        },
+        "back": {
+          "iou": 0.92007047,
+          "precision": 0.9268627,
+          "recall": 0.99209815,
+          "boundary_f1": 0.846956,
+          "rgb_mae": 28.237686,
+          "height": 512,
+          "width": 256
+        }
+      },
+      "before": {
+        "samples": 288,
+        "belt": 0.76285523,
+        "ankleMAE_mm": 13.999999,
+        "maxDrift_mm": 0.021192,
+        "front": {
+          "iou": 0.92007047,
+          "precision": 0.9268627,
+          "recall": 0.99209815,
+          "boundary_f1": 0.846956,
+          "rgb_mae": 28.384537,
+          "height": 512,
+          "width": 256
+        },
+        "side": {
+          "iou": 0.65487325,
+          "precision": 0.7203327,
+          "recall": 0.8781439,
+          "boundary_f1": 0.301615,
+          "rgb_mae": 98.23848,
+          "height": 512,
+          "width": 150
+        },
+        "back": {
+          "iou": 0.92007047,
+          "precision": 0.9268627,
+          "recall": 0.99209815,
+          "boundary_f1": 0.846956,
+          "rgb_mae": 31.643307,
+          "height": 512,
+          "width": 256
+        }
+      }
+    },
+    {
+      "subject": 3,
+      "input": "884269542044c4e06497effb3bb9bebb796105df6100dcd7b7f17887b14d86a0",
+      "after": {
+        "samples": 288,
+        "belt": 0.76285523,
+        "ankleMAE_mm": 0.004148,
+        "maxDrift_mm": 0.016054,
+        "front": {
+          "iou": 0.926573,
+          "precision": 0.9333023,
+          "recall": 0.9922785,
+          "boundary_f1": 0.8550515,
+          "rgb_mae": 27.030407,
+          "height": 512,
+          "width": 248
+        },
+        "side": {
+          "iou": 0.79748386,
+          "precision": 0.89782447,
+          "recall": 0.877085,
+          "boundary_f1": 0.28220436,
+          "rgb_mae": 65.131615,
+          "height": 512,
+          "width": 119
+        },
+        "back": {
+          "iou": 0.926573,
+          "precision": 0.9333023,
+          "recall": 0.9922785,
+          "boundary_f1": 0.8550515,
+          "rgb_mae": 31.419754,
+          "height": 512,
+          "width": 248
+        }
+      },
+      "before": {
+        "samples": 288,
+        "belt": 0.76285523,
+        "ankleMAE_mm": 13.999999,
+        "maxDrift_mm": 0.021192,
+        "front": {
+          "iou": 0.926573,
+          "precision": 0.9333023,
+          "recall": 0.9922785,
+          "boundary_f1": 0.8550515,
+          "rgb_mae": 27.13831,
+          "height": 512,
+          "width": 248
+        },
+        "side": {
+          "iou": 0.7133283,
+          "precision": 0.7855101,
+          "recall": 0.88588005,
+          "boundary_f1": 0.24829136,
+          "rgb_mae": 88.12229,
+          "height": 512,
+          "width": 150
+        },
+        "back": {
+          "iou": 0.926573,
+          "precision": 0.9333023,
+          "recall": 0.9922785,
+          "boundary_f1": 0.8550515,
+          "rgb_mae": 35.82579,
+          "height": 512,
+          "width": 248
+        }
+      }
+    }
+  ],
+  "before": {
+    "completed": 4,
+    "ankleMAE_mm": 14.000001,
+    "maxDrift_mm": 0.019531,
+    "front": 0.925787,
+    "side": 0.695919,
+    "back": 0.925787
+  },
+  "after": {
+    "completed": 4,
+    "ankleMAE_mm": 0.003917,
+    "maxDrift_mm": 0.01536,
+    "front": 0.925787,
+    "side": 0.80761,
+    "back": 0.925787
+  }
+}

@@ -31,7 +31,13 @@ priv fn live_metadata(r: Armature) -> str {
     for e in r.links { edges.push("[${e.a},${e.b},${e.length},${e.stiffness}]") }
     for b in r.balls { balls.push("[${b.joint},${b.offset.x},${b.offset.y},${b.offset.z},${b.radius}]") }
     for c in r.clips { wind.push("${c.wind}") }
-    "{\"version\":1,\"height\":${r.height},\"kinds\":${array(kinds)},\"links\":${array(edges)},\"balls\":${array(balls)},\"wind\":${array(wind)}}"
+    let terrain=""
+    if !r.ground.is_empty() {
+        let distances:Vec<f32> = []
+        for c in r.clips {distances.push(cycle_distance(r,c))}
+        terrain=",\"ground\":${std.json.encode(r.ground)},\"travel\":${std.json.encode(distances)}"
+    }
+    "{\"version\":1,\"height\":${r.height},\"kinds\":${array(kinds)},\"links\":${array(edges)},\"balls\":${array(balls)},\"wind\":${array(wind)}$terrain}"
 }
 
 priv fn gltf_skeleton(mut w: Writer, rig: Armature) -> str {

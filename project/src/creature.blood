@@ -1,0 +1,238 @@
+namespace bloodmodel
+
+priv fn named_shape(n: str, label: str) -> bool {
+    n == label || n.starts_with("$label ")
+}
+
+priv fn quadruped_shape(s: Scene) -> bool {
+    let front = false
+    let hind = false
+    for p in s.parts {
+        if p.name == "Quadruped" { return true }
+        if named_shape(p.name,"Foreleg") { front=true }
+        if named_shape(p.name,"Hindleg") { hind=true }
+    }
+    front && hind
+}
+
+priv fn flight_clip(mut spec: RigSpec) {
+    spec.clips.push(ClipSpec {name:"Flap",style:"flap",seconds:1.15,intensity:1.0,wind:4.0,tracks:[]})
+}
+
+priv fn along_axis(p: math.Vec3, axis: u64) -> f32 {
+    if axis==0 { p.x } else if axis==1 { p.y } else { p.z }
+}
+
+// Section centroids follow an arcing tail or arm even when the piece isn't a
+// straight cylinder. The end closest to the parent is the pivot end.
+priv fn attachment_path(s: Scene,p: Part,origin: math.Vec3,wing: bool,steps: u64) -> Vec<math.Vec3> {
+    let b = picture_bounds(s,p)
+    let axis: u64 = if wing || (b.size.x>b.size.y && b.size.x>b.size.z) { 0 } else if b.size.z>b.size.y { 2 } else { 1 }
+    let extent = along_axis(b.size,axis)
+    let start = along_axis(b.lo,axis)
+    let flip = along_axis(origin,axis)>along_axis(b.center,axis)
+    let result: Vec<math.Vec3> = []
+    for k in 0..=steps {
+        let t = (if flip { steps-k } else { k }).to_f32()/steps.to_f32()
+        let center = start + t*extent
+        let sum = math.Vec3.ZERO
+        let weight: f32 = 0.0
+        for v in p.points {
+            let q = math.Vec3.new(s.width*0.5+v.x/s.scale,s.height-v.y/s.scale,v.z/s.scale)
+            let offset = (along_axis(q,axis)-center).abs()/std.num.max(0.00001,extent)
+            let w = std.num.max(0.0,1.0-1.15*offset*steps.to_f32())
+            sum = sum.add(q.scale(w))
+            weight += w
+        }
+        let at = if weight>0.0 { sum.scale(1.0/weight) } else { b.center }
+        if axis==0 { at.x=center } else if axis==1 { at.y=center } else { at.z=center }
+        result.push(at)
+    }
+    move result
+}
+
+priv fn appendages(mut spec: RigSpec,s: Scene) -> bool {
+    let wings = false
+    for i in 0..s.parts.len() {
+        let p=s.parts[i]
+        let name=p.name
+        let wing=named_shape(name,"Wing")
+        let tail=named_shape(name,"Tail")
+        let arm=named_shape(name,"Extra arm")
+        if !(wing || tail || arm) || spec.joints.len()+5>184 { continue }
+        let anchor = if tail { "Hips" } else { "Chest" }
+        let origin = math.Vec3.ZERO
+        for j in spec.joints {
+            if j.name==anchor { origin=math.Vec3.new(j.at[0],j.at[1],j.at[2]) }
+        }
+        let b=picture_bounds(s,p)
+        if wing && b.size.x<0.01 { continue }
+        let side = if b.center.x>=origin.x { ".L" } else { ".R" }
+        let kind = if wing { "Wing" } else if tail { "Tail" } else { "ExtraArm" }
+        let steps:u64 = if tail { 4 } else { 2 }
+        let path = attachment_path(s,p,origin,wing,steps)
+        let ids: Vec<str> = []
+        let parent = anchor.clone()
+        for k in 0..path.len() {
+            let n = "${kind}.${k}.$i$side"
+            place(mut spec,n,parent,path[k],"bone")
+            ids.push(n.clone())
+            parent=n.clone()
+        }
+        let length=std.f32.sqrt(path[steps].sub(path[0]).length_sq())
+        rule(mut spec,name,ids,if arm { "bones" } else { "ribbon" },length*0.14)
+        if wing {
+            wings=true
+            for trim in s.parts {
+                if named_shape(trim.name,"Flight trim") &&
+                    (picture_bounds(s,trim).center.x>=origin.x)==(side==".L") {
+                    rule(mut spec,trim.name,ids,"ribbon",1.0)
+                }
+            }
+        }
+    }
+    wings
+}
+
+// Partition the lower skin into the four stance quadrants. Explicitly
+// modeled separate legs take precedence over the continuous-body estimate.
+priv fn paw_bounds(s: Scene,body: Bounds,front: bool,left: bool) -> Bounds {
+    let prefix=if front { "Foreleg" } else { "Hindleg" }
+    for p in s.parts {
+        if named_shape(p.name,prefix) {
+            let b=picture_bounds(s,p)
+            if (b.center.x>=body.center.x)==left { return b }
+        }
+    }
+    let lo=math.Vec3.splat(1.0e24)
+    let hi=lo.neg()
+    let top=body.lo.y+body.size.y*0.70
+    for p in s.parts {
+        if p.name!="Quadruped" { continue }
+        for v in p.points {
+            let q=math.Vec3.new(s.width*0.5+v.x/s.scale,s.height-v.y/s.scale,v.z/s.scale)
+            if q.y<top || (q.x>=body.center.x)!=left || (q.z>=body.center.z)!=front { continue }
+            lo=lo.min(q)
+            hi=hi.max(q)
+        }
+    }
+    if hi.y<=lo.y {
+        let offset=math.Vec3.new(if left { 0.29 } else { -0.29 },0.18,if front { 0.32 } else { -0.32 })
+        lo=body.center.add(body.size.mul(offset))
+        hi=lo.add(math.Vec3.Y.scale(body.size.y*0.32))
+    }
+    lo.y=body.lo.y+body.size.y*0.39
+    Bounds {lo,hi,center:lo.add(hi).scale(0.5),size:hi.sub(lo)}
+}
+
+priv fn quadruped_rig(s: Scene) -> RigSpec {
+    let spec=RigSpec { joints:[],bindings:[],links:[],colliders:[],clips:[] }
+    let body=picture_bounds(s,s.parts[0])
+    for p in s.parts {
+        if p.name=="Torso" || p.name=="Body" || p.name=="Quadruped" { body=picture_bounds(s,p) }
+    }
+    let back=paw_bounds(s,body,false,true)
+    let fore=paw_bounds(s,body,true,true)
+    let mid=body.center.x
+    let hip=math.Vec3.new(mid,back.lo.y,back.center.z)
+    let shoulder=math.Vec3.new(mid,fore.lo.y,fore.center.z)
+    let head=math.Vec3.new(mid,body.lo.y,body.hi.z)
+    for p in s.parts {
+        if p.name=="Head" {
+            let b=picture_bounds(s,p)
+            head=b.center
+            head.y+=0.2*b.size.y
+            head.z-=0.22*b.size.z
+            spec.colliders.push(BallSpec {joint:"Head",at:vec_at(b.center),radius:0.39*std.num.min(b.size.x,b.size.z)})
+        }
+    }
+    place(mut spec,"Hips","",hip,"bone")
+    place(mut spec,"Spine","Hips",line(hip,shoulder,0.5),"bone")
+    place(mut spec,"Chest","Spine",shoulder,"bone")
+    place(mut spec,"Neck","Chest",line(shoulder,head,0.55),"bone")
+    place(mut spec,"Head","Neck",head,"bone")
+    let skin: Vec<str> = ["Hips","Spine","Chest","Neck","Head"]
+    for front in [false,true] {
+        let prefix=if front { "Fore." } else { "" }
+        let anchor=if front { "Chest" } else { "Hips" }
+        let leg=if front { "Foreleg" } else { "Hindleg" }
+        let paw=if front { "Forepaw" } else { "Hindpaw" }
+        for left in [true,false] {
+            let side=if left { ".L" } else { ".R" }
+            let b=paw_bounds(s,body,front,left)
+            let knee=b.center
+            let base=math.Vec3.new(b.center.x,b.lo.y,b.center.z)
+            let foot=math.Vec3.new(b.center.x,b.hi.y-0.1*b.size.y,b.center.z)
+            knee.z+=b.size.y*(if front { -0.055 } else { 0.055 })
+            let upper="${prefix}Thigh$side"
+            let lower="${prefix}Shin$side"
+            let end="${prefix}Foot$side"
+            place(mut spec,upper,anchor,base,"bone")
+            place(mut spec,lower,upper,knee,"bone")
+            place(mut spec,end,lower,foot,"bone")
+            place(mut spec,"Bend.$lower",upper,knee,"bone")
+            skin.push(upper.clone())
+            skin.push(lower.clone())
+            skin.push(end.clone())
+            for p in s.parts {
+                if !(named_shape(p.name,leg) || named_shape(p.name,paw)) { continue }
+                if (picture_bounds(s,p).center.x>=mid)!=left { continue }
+                if named_shape(p.name,leg) {
+                    rule(mut spec,p.name,[upper.clone(),lower.clone(),end.clone()],"bones",b.size.y*0.15)
+                } else { rule(mut spec,p.name,[end.clone()],"rigid",1.0) }
+            }
+        }
+    }
+    for i in 0..s.parts.len() {
+        let p=s.parts[i]
+        if !named_shape(p.name,"Midleg") || spec.joints.len()>170 {continue}
+        let b=picture_bounds(s,p)
+        let sign=if b.center.x>=mid {".L"} else {".R"}
+        let a="Middle.$i$sign"
+        let d="Hock.$i$sign"
+        let e="Paw.$i$sign"
+        place(mut spec,a,"Spine",math.Vec3.new(b.center.x,b.lo.y,b.center.z),"bone")
+        place(mut spec,d,a,b.center,"bone")
+        place(mut spec,e,d,math.Vec3.new(b.center.x,b.hi.y-0.1*b.size.y,b.center.z),"bone")
+        rule(mut spec,p.name,[a.clone(),d.clone(),e.clone()],"bones",b.size.y*0.14)
+    }
+    let wings=appendages(mut spec,s)
+    for p in s.parts {
+        let n=p.name
+        let b=picture_bounds(s,p)
+        let side=if b.center.x>=mid { ".L" } else { ".R" }
+        if named_shape(n,"Eye white") && !has_joint(spec,"Eye$side") {
+            place(mut spec,"Eye$side","Head",b.center,"bone")
+            place(mut spec,"Gaze$side","Eye$side",b.center,"bone")
+            place(mut spec,"Glint$side","Gaze$side",b.center,"bone")
+            place(mut spec,"Lid$side","Eye$side",math.Vec3.new(b.center.x,b.lo.y,b.hi.z),"bone")
+        }
+        if n=="Smile" && !has_joint(spec,"Mouth") { place(mut spec,"Mouth","Head",b.center,"bone") }
+    }
+    loose_parts(mut spec,s)
+    for p in s.parts {
+        let n=p.name
+        let b=picture_bounds(s,p)
+        let side=if b.center.x>=mid { ".L" } else { ".R" }
+        if n=="Quadruped" {
+            rule(mut spec,n,skin,"anatomy",body.size.y*0.115)
+        } else if n=="Neck" {
+            rule(mut spec,n,["Chest","Neck","Head"],"anatomy",body.size.y*0.14)
+        } else if n.starts_with("Eye") && has_joint(spec,"Eye$side") {
+            let j=if n.starts_with("Eye white") { "Eye" } else if n.starts_with("Eye glint") { "Glint" }
+                else if n.starts_with("Eye upper") { "Lid" } else { "Gaze" }
+            rule(mut spec,n,["$j$side"],"rigid",1.0)
+        } else if n=="Smile" { rule(mut spec,n,["Mouth"],"rigid",1.0) }
+        else if n=="Head" || n.starts_with("Ear") || n.starts_with("Eye") || n.starts_with("Horn") ||
+            n.starts_with("Nose") || n.starts_with("Muzzle") || n.starts_with("Cheek") || n.starts_with("Brow") {
+            rule(mut spec,n,["Head"],"rigid",1.0)
+        } else {
+            rule(mut spec,n,["Hips","Spine","Chest"],"anatomy",body.size.y*0.18)
+        }
+    }
+    spec.clips.push(ClipSpec {name:"Idle",style:"idle",seconds:3.2,intensity:0.75,wind:0.5,tracks:[]})
+    spec.clips.push(ClipSpec {name:"Trot",style:"trot",seconds:1.1,intensity:0.74,wind:1.7,tracks:[]})
+    spec.clips.push(ClipSpec {name:"Bound",style:"bound",seconds:0.84,intensity:0.85,wind:3.1,tracks:[]})
+    if wings { flight_clip(mut spec) }
+    move spec
+}
