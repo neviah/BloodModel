@@ -262,8 +262,9 @@ function raster(primitives) {
   return rgba;
 }
 
-export function renderCandidate(data,view) {
+export function renderCandidate(data,view,timed=true) {
   const {primitives,stats}=prepare(glb(data),view);
+  if (!timed) return {image:png(width,width,raster(primitives)),stats};
   for(let i=0;i<warmup;i++) raster(primitives);
   const ms=[];
   let pixels;

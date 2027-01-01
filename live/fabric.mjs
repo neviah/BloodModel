@@ -51,7 +51,8 @@ export function denseCloth(model,wasmBytes){
   if(!e.bm_fabric)return null;
   e.__wasm_call_ctors?.();
   const n=nodes.length,caps=model.capsules.length+meta.balls.length;
-  const scratch=e.bm_terrain?Math.max(13824,4096+links.length/4):13824;
+  const scratch=e.bm_fabric_tree?13824+14*(links.length/4)+7*caps:
+    e.bm_terrain?Math.max(13824,4096+links.length/4):13824;
   const start=12*(n+caps*2),len=start+links.length+faces.length+scratch;
   const ptr=e.blood_alloc(len*4,16)>>>0;
   if(!ptr)throw Error('Cannot allocate cloth mesh');

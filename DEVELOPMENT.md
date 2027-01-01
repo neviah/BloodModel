@@ -2,7 +2,7 @@
 
 See the [studio guide](STUDIO.md) for the latest development flags, engine setup and measured comparisons.
 
-This guide covers BloodModel v0.6.0. Use the matching Blood executable, DLL, WebAssembly module and viewer. On Windows, extract the ZIP, open the folder in PowerShell and use the included executable. Node.js 24 runs the optional viewer packager, benchmark host and engine exporter. The prebuilt examples work offline without Node.
+This guide covers BloodModel v0.7.0. Use the matching Blood executable, DLL, WebAssembly module and viewer. On Windows, extract the ZIP, open the folder in PowerShell and use the included executable. Node.js 24 runs the optional viewer packager, benchmark host and engine exporter. The prebuilt examples work offline without Node.
 
 ## Start from one picture
 

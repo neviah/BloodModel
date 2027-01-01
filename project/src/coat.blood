@@ -1,0 +1,144 @@
+namespace bloodmodel
+
+// Identify two narrow supports flanked by two free hem ends. Reject
+// one-sided accessories, small holes and marks inside the boots.
+priv fn coat_runs(line:Vec<u64>,mid:f32,h:f32) -> Vec<f32> {
+    let out:Vec<f32> = []
+    for k in 0..((line.len()-1)/3) {
+        let a=line[1+k*3].to_f32()
+        let b=line[2+k*3].to_f32()
+        if b-a<h*0.008 {continue}
+        if !out.is_empty() && a-out[out.len()-1]<h*0.007 {
+            out[out.len()-1]=b
+        } else {
+            out.push(a)
+            out.push(b)
+        }
+    }
+    if out.len()!=8 || out[3]>=mid || out[4]<=mid {return []}
+    for k in [2u64,4] {
+        let w=out[k+1]-out[k]
+        if w<h*0.014 || w>h*0.11 {return []}
+    }
+    move out
+}
+
+priv fn separate_coat(mut design:Recipe,pic:image.Image,g:Grid) {
+    let scanline=scan(pic,g,"layers")
+    let rows=scanline.strips
+    let n=rows.len()
+    let top=scanline.bounds[1].to_f32()
+    let h=scanline.bounds[3].to_f32()-top
+    let mid=(scanline.bounds[0]+scanline.bounds[2]).to_f32()*0.5
+    let split=n
+    let end=n
+    let streak:u64=0
+    for i in (n*67/100)..(n*94/100) {
+        if coat_runs(rows[i],mid,h).is_empty() {streak=0;continue}
+        streak+=1
+        if streak>=3 {split=i+1-streak;end=i}
+    }
+    if split==n {return}
+    let waist=n*46/100
+    let hip=n/2
+    let cuff=n*57/100
+    let hem=rows[split][0].to_f32()
+    let anchors=coat_runs(rows[split],mid,h)
+    let back:Vec<Vec<f32>> = []
+    for i in waist..split {
+        let line=rows[i]
+        if line.len()<4 {return}
+        let y=line[0].to_f32()
+        let l=line[1].to_f32()
+        let r=line[line.len()-2].to_f32()
+        let t=(i-waist).to_f32()/(split-waist).to_f32()
+        cross_row(mut back,y,l+0.012*h,r-0.012*h,0.030*h,-h*(0.044+0.048*t))
+    }
+    if back.len()<2 {return}
+    let edits=design.clone()
+    for id in 0..edits.parts.len() {
+        let p=edits.parts[id].clone()
+        if p.name=="Torso" {
+            if p.rows[0][1]>top+h*0.37 || p.rows[p.rows.len()-1][1]<top+h*0.61 {return}
+            let shortened:Vec<Vec<f32>> = []
+            for row in p.rows.clone() {
+                if row[1]<=rows[hip+1][0].to_f32() {shortened.push(row.clone())}
+            }
+            if shortened.len()<2 {return}
+            p.rows=move shortened
+        }
+        if p.name.starts_with("Sleeve") || p.name.starts_with("Hand") {
+            let base=p.rows[0][1]
+            let target=rows[waist][0].to_f32()
+            let hand=p.name.starts_with("Hand")
+            let start=if hand {target} else {base}
+            let stop=if hand {rows[cuff][0].to_f32()} else {target}
+            if stop<=start {return}
+            let span=p.rows[p.rows.len()-1][1]-base
+            for r in mut p.rows {
+                r[1]=start+(r[1]-base)/span*(stop-start)
+                r[2]=h*0.025
+            }
+            p.paint=section_paint(pic,p.rows)
+        }
+        edits.parts[id]=move p
+    }
+    for side in 0..2 {
+        let k=2+side*2
+        let leg=if side==0 {"Leg"} else {"Leg 2"}
+        let panel=if side==0 {"Coat panel"} else {"Coat panel 2"}
+        let ix=if side==0 {0u64} else {6u64}
+        let fabric:Vec<Vec<f32>> = []
+        let limbs:Vec<Vec<f32>> = []
+        let center=(anchors[k]+anchors[k+1])*0.5
+        let radius=(anchors[k+1]-anchors[k])*0.5
+        for i in waist..split {
+            let line=rows[i]
+            let y=line[0].to_f32()
+            let t=(hem-y)/(hem-rows[waist][0].to_f32())
+            let edge=if side==0 {line[1]} else {line[line.len()-2]}
+            let w=(anchors[ix+1]-anchors[ix])*(1.0-0.5*t)
+            let l=if side==0 {edge.to_f32()} else {edge.to_f32()-w}
+            cross_row(mut fabric,y,l,l+w,h*0.054,-h*(0.047-0.018*t))
+            if i>=hip-1 {
+                let width=radius*(1.0+0.49*t*t)
+                let x=center+(center-mid)*0.08*t
+                cross_row(mut limbs,y,x-width,x+width,width,0.0)
+            }
+        }
+        for i in split..=end {
+            let runs=coat_runs(rows[i],mid,h)
+            let y=rows[i][0].to_f32()
+            cross_row(mut limbs,y,runs[k],runs[k+1],h*0.07,0.0)
+            cross_row(mut fabric,y,runs[ix],runs[ix+1],h*0.055,-h*0.047)
+        }
+        let found=false
+        for id in 0..edits.parts.len() {
+            let p=edits.parts[id].clone()
+            if p.name!=leg {continue}
+            for r in p.rows.clone() {
+                if r[1]<=rows[end][0].to_f32() {continue}
+                // One last tiny hem tip can remain visible after the
+                // bilateral test stops. Bridge to a clean boot row.
+                if r[3]>radius*1.55 && r[1]<p.rows[p.rows.len()-1][1] {continue}
+                limbs.push(r.clone())
+            }
+            if limbs[limbs.len()-1][1]!=p.rows[p.rows.len()-1][1] {return}
+            p.rows=limbs.clone()
+            p.paint=section_paint(pic,p.rows)
+            edits.parts[id]=move p
+            found=true
+        }
+        if !found {return}
+        inferred_piece(mut edits,pic,panel,fabric)
+    }
+    inferred_piece(mut edits,pic,"Coat lining",back)
+    design.parts=edits.parts.clone()
+}
+
+test "coat support runs reject missing panels and suppress narrow mask noise" {
+    let runs=coat_runs([1,10,25,0,35,50,0,70,85,0,90,91,0,95,110,0],60.0,200.0)
+    assert runs.len()==8 && runs[2]==35.0 && runs[7]==110.0
+    assert coat_runs([1,10,25,0,35,50,0,70,85,0],60.0,200.0).is_empty()
+    assert coat_runs([1,10,25,0,35,50,0,51,85,0,95,110,0],60.0,200.0).is_empty()
+}

@@ -10,7 +10,7 @@ const report={},mean={BloodModel:0,BloodLathe:0};
 for(const deg of [45,135,225,315]){
   const stem=dir+'/'+deg;
   const target=stem+'-target.png';
-  const frame=src=>renderCandidate(read(src),deg*Math.PI/180).image;
+  const frame=src=>renderCandidate(read(src),deg*Math.PI/180,false).image;
   write(target,frame(truth));
   report[deg]={};
   for(const [name,src] of [['BloodModel',bm],['BloodLathe',bl]]){

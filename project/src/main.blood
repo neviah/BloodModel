@@ -89,7 +89,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
                 std.sys.Stdio.eprintln("Unable to resolve enough usable rows. Try a larger subject or a clean mask.")
                 return 2
             }
-            if complete {finish_back(mut recipe,pic)}
+            if complete {
+                separate_coat(mut recipe,pic,grid)
+                finish_back(mut recipe,pic)
+            }
             let text=std.json.encode(recipe)
             let .Some(model)=from_recipe(pic,text) else {return 2}
             text_file("$stem.design.json",text)?

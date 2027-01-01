@@ -24,6 +24,17 @@ for(const part of design.parts){
     heads++;
     assert.equal(pos.length/3,113*160+2);
     assert.equal(indices.length,113*160*6);
+    const style=part.rows[2];
+    if(style){
+      const shift=.0375*style[1]*part.rows[0][3]*design.metres/design.height;
+      assert(Math.abs(pos.at(-3)-pos.at(-6)-shift)<1e-6,'Incorrect chin offset');
+      if(style[4]>0){
+        const colors=array(p.attributes.COLOR_0,Float32Array);
+        assert.equal(colors.length,pos.length);
+        assert(colors.every(c=>c>=0&&c<=1));
+        assert(colors[(67*160+26)*3+1]<=colors[1],'Invalid cheek tint');
+      }
+    }
     continue;
   }
   const count=part.rows[0][0],sections=4*(part.rows.length-2)+1,n=sections*5+2;
@@ -33,6 +44,10 @@ for(const part of design.parts){
   assert(colors.every(c=>c>=0&&c<=1));
   assert.equal(indices.length,count*sections*30);
   for(let i=0;i<count;i++){
+    if(part.rows[0][7]>0){
+      const root=(i*n+n-2)*3;
+      for(let k=0;k<3;k++)assert(colors[root+3+k]>=colors[root+k],'Unexpected dark tip');
+    }
     const edges=new Set();
     for(let j=i*sections*30;j<(i+1)*sections*30;j++){
       const a=indices[j]-i*n,b=indices[j%3===2?j-2:j+1]-i*n;

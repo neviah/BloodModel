@@ -10,7 +10,16 @@ priv fn facial_field(x:f32,y:f32,rx:f32,ry:f32) -> f32 {
 // Coordinates are normalized by half-width (X) and crown-to-chin length (Y).
 // The second row controls eye positions and projection of individual planes.
 pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
-    if rows.len()!=2 || rows[0].len()!=6 || rows[1].len()!=6 {return false}
+    if (rows.len()!=2 && rows.len()!=3) || rows[0].len()!=6 || rows[1].len()!=6 {return false}
+    let shape:Vec<f32> = [0.0,0.0,0.0,0.0,0.0]
+    if rows.len()==3 {
+        if rows[2].len()!=5 {return false}
+        for i in 0..5 {
+            let v=rows[2][i]
+            if v.abs()>1.0 || (i>=3 && v<0.0) {return false}
+            shape[i]=v
+        }
+    }
     for r in rows {for v in r {if !v.is_finite() || v.abs()>100000.0 {return false}}}
     let frame=rows[0]
     let a=rows[1]
@@ -18,12 +27,14 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
     if a[0]<0.26 || a[0]>0.56 || a[1]<0.4 || a[1]>0.59 {return false}
     for j in 2..6 {if a[j]<0.0 || a[j]>1.8 {return false}}
     let p=Part {name:name.clone(),color}
+    let tint=channels(color)
     let n:u64=160
     for j in 0..=112 {
         let t=0.001+0.998*j.to_f32()/112.0
         let dome=std.f32.sqrt(4.0*t*(1.0-t))
         let jaw=smooth_unit((t-0.63)/0.37)
-        let width=dome*(1.0-0.14*jaw)
+        let width=dome*(1.0-0.14*jaw+0.19*shape[0]*smooth_unit((t-0.72)/0.21))
+        let shift=0.075*shape[1]*smooth_unit((t-0.77)/0.23)
         let center=0.49*smooth_unit((t-0.68)/0.32)-0.07*(1.0-smooth_unit(t*2.5))
         for k in 0..n {
             let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/n.to_f32())
@@ -32,6 +43,7 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
             let eye=u-a[0]
             let y=t-a[1]
             let z=sn*dome+center
+            let pigment=tint
             if sn>0.0 {
                 // Flatten frontal planes toward the temples, leaving a rounded occiput.
                 let frontal=dome*(1.0+0.20*cs*cs)
@@ -39,7 +51,14 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
                 let relief=0.0f32
                 relief-=0.12*a[2]*facial_field(eye,y,0.39,0.104)
                 relief+=0.063*a[2]*facial_field(eye,y+0.062+0.018*eye,0.46,0.069)
-                relief+=0.083*a[3]*facial_field(eye-0.095,y-0.103,0.49,0.135)
+                let cheek=facial_field(eye-0.095,y-0.103,0.49,0.135)
+                relief+=0.083*a[3]*(1.0+0.55*x*shape[2])*cheek
+                // A shallow tear trough and curved nasolabial furrows.
+                let crease=u-0.215-0.105*smooth_unit((t-0.675)/0.105)
+                relief-=shape[3]*(0.024*facial_field(crease,t-0.735,0.094,0.095)
+                    +0.017*facial_field(eye+0.08,y-0.063-0.06*eye,0.28,0.036))
+                let warm=shape[4]*(cheek+0.55*facial_field(x,y-0.155,0.24,0.091))
+                pigment=math.Vec3.new(std.num.min(255.0,tint.x*(1.0+0.08*warm)),tint.y*(1.0-0.19*warm),tint.z*(1.0-0.12*warm))
                 relief-=0.052*a[3]*facial_field(eye-0.23,y-0.22,0.29,0.17)
                 // Glabella, dorsum, tip, alae and the depression under the nose.
                 relief+=a[4]*(0.138*facial_field(x,y-0.071,0.18,0.22)
@@ -53,7 +72,8 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
             }
             let lower=smooth_unit((t-0.71)/0.29)
             let skull_y=t-0.14*lower*(1.0-sn)*dome
-            p.points.push(s.point(frame[0]+frame[3]*0.5*x,frame[1]+frame[4]*skull_y,frame[2]+frame[5]*0.5*z))
+            p.points.push(s.point(frame[0]+frame[3]*0.5*(x+shift),frame[1]+frame[4]*skull_y,frame[2]+frame[5]*0.5*z))
+            if shape[4]>0.0 {p.colors.push(pigment)}
             if j>0 {
                 let i=j*n+k
                 let b=j*n+(k+1)%n
@@ -62,8 +82,9 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
         }
     }
     let start=s.point(frame[0],frame[1],frame[2]-0.035*frame[5])
-    let end=s.point(frame[0],frame[1]+frame[4],frame[2]+0.245*frame[5])
+    let end=s.point(frame[0]+0.0375*frame[3]*shape[1],frame[1]+frame[4],frame[2]+0.245*frame[5])
     p.close(start,end,n)
+    if shape[4]>0.0 {p.colors.push(tint);p.colors.push(tint)}
     s.parts.push(move p)
     true
 }
@@ -72,11 +93,19 @@ pub fn Scene.portrait(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool
 // distributed by a golden-angle disk, then displaced by its own curl.
 pub fn Scene.groom(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
     if rows.len()<3 || rows.len()>33 {return false}
-    for r in rows {
-        if r.len()!=4 {return false}
+    for i in 0..rows.len() {
+        let r=rows[i]
+        if r.len()!=4 && (i!=0 || r.len()!=8) {return false}
         for v in r {if !v.is_finite() || v.abs()>100000.0 {return false}}
     }
     let a=rows[0]
+    let style:Vec<f32> = [0.0,0.0,0.0,0.0]
+    if a.len()==8 {
+        for i in 0..4 {
+            if a[4+i]<0.0 || a[4+i]>1.0 {return false}
+            style[i]=a[4+i]
+        }
+    }
     if a[0]<1.0 || a[0]>512.0 || a[0].floor()!=a[0] || a[1]<=0.0 || a[2].abs()>8.0 {return false}
     let path:Vec<math.Vec4> = []
     for j in 1..rows.len() {
@@ -122,12 +151,25 @@ pub fn Scene.groom(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
         let radial=std.f32.sqrt((id.to_f32()+0.5)/a[0])
         let gain=std.f32.sin(phase*7.1)
         let curl=a[2]*std.f32.TAU*(1.0+0.085*gain)
+        let cut=0.125*style[0]*(1.0+std.f32.sin(phase*3.7))
+        let loose=smooth_unit((std.f32.sin(phase*1.9)-0.8)/0.2)*style[2]
         let points:Vec<math.Vec3> = []
         for j in 0..=n {
             let t=j.to_f32()/n.to_f32()
             let (sn,cs)=std.f32.sin_cos(phase+curl*t+0.067*std.f32.sin(9.0*t+phase))
-            let offset=us[j].scale(cs).add(vs[j].scale(sn)).scale(spans[j]*radial)
+            let gather=1.0-0.85*style[1]*smooth_unit(t)
+            let lift=loose*t*t*(2.0+std.f32.sin(phase+7.0*t))
+            let offset=us[j].scale(cs).add(vs[j].scale(sn)).scale(spans[j]*radial*(gather+lift))
             points.push(centers[j].add(offset))
+        }
+        // Traverse backwards so each fractional sample sees the original curve.
+        if cut>0.0 {
+            for k in 0..n {
+                let j=n-k
+                let f=j.to_f32()*(1.0-cut)
+                let b=std.num.min(n-1,f.floor().to_u64())
+                points[j]=points[b].add(points[b+1].sub(points[b]).scale(f-b.to_f32()))
+            }
         }
         let fiber=Part {name:"",color}
         u=us[0]
@@ -145,7 +187,13 @@ pub fn Scene.groom(mut s:Scene,name:str,color:u32,rows:Vec<Vec<f32>>) -> bool {
         let first=p.points.len()
         for i in fiber.indices {p.indices.push(first+i)}
         let shade=tint.scale(1.0+0.32*gain).min(math.Vec3.splat(255.0))
-        for q in fiber.points {p.points.push(q);p.colors.push(shade)}
+        for k in 0..fiber.points.len() {
+            let row=if k==(n+1)*5 {0} else {std.num.min(n,k/5)}
+            let t=row.to_f32()/n.to_f32()
+            let fade=1.0+style[3]*(0.56*smooth_unit(t)-0.2)
+            p.points.push(fiber.points[k])
+            p.colors.push(shade.scale(fade).min(math.Vec3.splat(255.0)))
+        }
     }
     s.parts.push(move p)
     true

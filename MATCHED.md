@@ -1,5 +1,7 @@
 # Matched silhouette tests
 
+See [the development panel](PANEL.md) for the subsequent fitting changes and tests.
+
 ## Local results
 
 The automatic three-view run used the same front, side and rear reference files for both BloodModel builds and BloodLathe. The fitter now refines 24 horizontal bands at 48 and 96 bands and gives profile depth extra iterations. The thresholds were developed while looking at this subject. The table reports outer silhouette overlap on the exported model.

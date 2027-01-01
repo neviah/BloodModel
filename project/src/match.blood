@@ -102,14 +102,14 @@ priv fn adjust(mut s: Scene, g: Grid, model: Vec<bool>) {
 }
 
 priv fn warp(mut s: Scene, g: Grid, model: Vec<bool>, vertical: bool) {
-    warp_bands(mut s,g,model,vertical,24)
+    warp_bands(mut s,g,model,vertical,24,false)
 }
 
 // Coarse-to-fine horizontal registration. One transform per height keeps
 // neighbouring components together. Finer passes allow smaller corrections.
-priv fn warp_bands(mut s:Scene,g:Grid,model:Vec<bool>,vertical:bool,bands:u64) {
+priv fn warp_bands(mut s:Scene,g:Grid,model:Vec<bool>,vertical:bool,bands:u64,wide:bool) {
     let res=bands.to_f32()
-    let limit=24.0/res
+    let limit=if wide {1.5} else {24.0/res}
     let src = extent(model, g.w)
     let dst = extent(g.mask, g.w)
     if src[3] <= src[1] || src[2] <= src[0] { return }

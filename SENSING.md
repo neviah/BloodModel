@@ -5,6 +5,7 @@ Build the development runtime with `.\bloodmodel.cmd -BuildLive -BuildNative` or
 ```powershell
 .\bloodmodel.cmd references\lumi.png -Recipe designs\lumi-studio.json -Rig designs\lumi.rig.json -Terrain designs\trail.json -Pbr -Game -Batch -Live -Name ridge
 node tools/verify_terrain.mjs
+node tools/verify_fabric_tree.mjs
 node tools/verify_studio.mjs generated/ridge.glb
 ```
 
@@ -21,6 +22,10 @@ Pass 1–8192 triangle triples of XYZ vertices in metres in the character's curr
 
 Blood's [terrain solver](live/src/terrain.blood) casts three vertical rays beneath each hip at the projected heel, ankle and toe. It chooses the highest surface below the hip, fits foot pitch, adjusts the pelvis to keep the target reachable and solves two rigid links per leg. A missed central probe preserves the local animated leg pose. The solver targets standard Thigh, Shin and Foot chains and their Fore counterparts. It assumes sagittal bending, limited slopes and plausible ground heights. Extra legs, stairs taller than a leg, transverse foot roll, navigation and footstep planning need separate handling. Generic GLB playback retains the original exported animation.
 
-The [fabric solver](live/src/fabric.blood) also sweeps structural garment edges against moving capsules and other nonadjacent edges using an additional midpoint grid. The host reserves the larger of 13,824 and 4,096 plus link count scratch floats after the face triples. Older buffers retain vertex and capsule checks when edge scratch is insufficient. Pins stay fixed.
+The [fabric solver](live/src/fabric.blood) sweeps structural garment edges against moving capsules and nonadjacent edges. The current viewer tests every structural link each mesh tick. It groups swept bounding boxes in a binary tree, skips separated branches and runs continuous collision checks on nearby pairs. The tree is refitted after body contacts. Pins stay fixed. The regression fixture in `verify_fabric_tree.mjs` puts 260 simultaneous crossings and one free edge in the same tick and checks three different frame numbers.
 
-All cloth vertices run every tick. Interactive playback rotates through at most 260 candidate links per tick for the extra edge checks. This can miss edge pairs and short-lived crossings. Call `fabric.step(time, wind, false, true)` for costly exhaustive checks. The last native `bm_fabric` argument accepts 0 for exhaustive, 1 to reset and 2 plus the frame number for interactive operation. Degenerate, initially overlapping, extremely fast or densely stacked garments can still intersect. Mesh collisions run at full resolution only when mesh cloth is enabled. Engine bridges must explicitly call the runtime to use these features.
+When `bm_fabric_tree` is exported, reserve exactly `13824 + 14 * links + 7 * caps` scratch floats after the face triples. Include bending links in this count. The last native `bm_fabric` argument accepts 1 to reset, 0 to advance or 2 plus the frame number to advance. Both advance modes use the full tree with this layout. The v0.6.0 layout with `max(13824, 4096 + links)` floats retains its rotating 260-link interactive budget and exhaustive mode 0. Rebuild older viewer pages to enable the tree.
+
+The solver uses a single edge pass. A correction can create another contact outside the precomputed boxes. Degenerate, initially overlapping, extremely fast or densely stacked garments can still intersect. Dense cloth is CPU intensive and can slow playback. Mesh collisions run at full resolution only when mesh cloth is enabled. Engine bridges must explicitly call the runtime to use these features.
+
+To time all three modes on the same 930-vertex Ridge demo, pass the extracted v0.6.0 WASM path to `node tools/verify_fabric_tree.mjs path/to/bloodlive.wasm`. This alternates the order, skips two warm-up ticks per mode and measures the median of 15 cloth updates with a fixed pose and wind. The timings exclude rendering and vary with hardware and system load.

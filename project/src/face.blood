@@ -35,7 +35,8 @@ priv fn shade_face(mut scene: Scene) {
         if layered && (n == "Head" || n.starts_with("Eye ") || n.starts_with("Cheek") ||
             n.starts_with("Amber iris") || n.starts_with("Honey light") || n.starts_with("Smile") ||
             n.starts_with("Lash wing")) { p.uv = [] }
-        if !p.uv.is_empty() || !(eye || n == "Head" || n.starts_with("Cheek")) { continue }
+        // Preserve authored vertex pigment, including the portrait flush.
+        if !p.colors.is_empty() || !p.uv.is_empty() || !(eye || n == "Head" || n.starts_with("Cheek")) { continue }
         let lo = p.points[0]
         let hi = lo
         for v in p.points {

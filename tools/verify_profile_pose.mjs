@@ -36,3 +36,14 @@ for(const crest of [false,true]){
   assert(Math.abs(knee.inverse[14]-foot.inverse[14])>.003);
   console.log('PASS',plan.family,plan.support_votes,clips.map(c=>c.name));
 }
+// The tall ear in front of Pip's wing masked its base in the fixed-span test.
+const out=folder+'/pip';
+execFileSync(exe,['examples/pip-input.png','creature',out,'fit','-','-','-','on','-','-','--rig','auto']);
+const plan=JSON.parse(read(out+'.anatomy.json'));
+const {bones,clips}=parseModel(read(out+'.glb'));
+assert.equal(plan.family,'quadruped');
+assert.equal(plan.dorsal_peak.length,5);
+assert(Math.abs(plan.dorsal_peak[1]-340)<15);
+assert.equal(bones.filter(b=>b.name.startsWith('Wing.')).length,6);
+assert(clips.some(c=>c.name==='Flap'));
+console.log('PASS Pip',plan.dorsal_peak);

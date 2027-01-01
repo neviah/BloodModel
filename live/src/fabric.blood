@@ -123,6 +123,98 @@ priv fn fabric_edges(mut a:[f32],n:u64,first:u64,links:u64,caps:u64,table:u64,h:
     }
 }
 
+// Compact binary hierarchy over structural links in mesh order. Leaves at
+// [count,2*count) contain swept, thickness-expanded boxes and the link index.
+// Internal nodes use the same seven floats. No allocation inside a substep.
+priv fn edge_box(mut a:[f32],p:u64,i:u64,j:u64,r:f32) {
+    for k in 0..3 {
+        a[p+k]=std.num.min(low(a,i+k),low(a,j+k))-r
+        a[p+k+3]=std.num.max(high(a,i+k),high(a,j+k))+r
+    }
+}
+
+priv fn intersects(a:[f32],i:u64,j:u64) -> bool {
+    a[i]<=a[j+3] && a[j]<=a[i+3] &&
+    a[i+1]<=a[j+4] && a[j+1]<=a[i+4] &&
+    a[i+2]<=a[j+5] && a[j+2]<=a[i+5]
+}
+
+priv fn all_edges(mut a:[f32],n:u64,first:u64,links:u64,caps:u64,table:u64) {
+    let count:u64=0
+    for m in 0..links {if a[first+4*m+3]>=0.5 {count+=1}}
+    if count==0 {return}
+    let body=table+14*count
+    for k in 0..caps {
+        let b=12*(n+2*k)
+        edge_box(mut a,body+7*k,b,b+12,a[b+10])
+    }
+    let next=count
+    for m in 0..links {
+        let q=first+4*m
+        if a[q+3]<0.5 {continue}
+        let i=12*a[q].to_u64()
+        let j=12*a[q+1].to_u64()
+        let p=table+7*next
+        let radius=std.num.max(a[i+10],a[j+10])
+        edge_box(mut a,p,i,j,radius)
+        if a[i]>0.0 || a[j]>0.0 {
+            for k in 0..caps {
+                if !intersects(a,p,body+7*k) {continue}
+                let b=12*(n+2*k)
+                sweep(mut a,i,j,b,b+12,b+12,a[b+10]+radius,true)
+                edge_box(mut a,p,i,j,radius)
+            }
+        }
+        a[p+6]=m.to_f32()
+        next+=1
+    }
+    // A capsule correction can move vertices shared with earlier links.
+    for m in count..(2*count) {
+        let p=table+7*m
+        let q=first+4*a[p+6].to_u64()
+        let i=12*a[q].to_u64()
+        let j=12*a[q+1].to_u64()
+        edge_box(mut a,p,i,j,std.num.max(a[i+10],a[j+10]))
+    }
+    let node=count
+    while node>1 {
+        node-=1
+        let p=table+7*node
+        let left=table+14*node
+        for k in 0..3 {
+            a[p+k]=std.num.min(a[left+k],a[left+k+7])
+            a[p+k+3]=std.num.max(a[left+k+3],a[left+k+10])
+        }
+    }
+    for m in count..(2*count) {
+        let p=table+7*m
+        let q=first+4*a[p+6].to_u64()
+        let i=12*a[q].to_u64()
+        let j=12*a[q+1].to_u64()
+        // Stackless traversal. Ascend from each completed right subtree.
+        let at:u64=1
+        while at>0 {
+            let other=table+7*at
+            if at<m && intersects(a,p,other) {
+                if at<count {at*=2
+                    continue}
+                let f=first+4*a[other+6].to_u64()
+                let b=12*a[f].to_u64()
+                let c=12*a[f+1].to_u64()
+                if i!=b && i!=c && j!=b && j!=c && a[i]+a[j]+a[b]+a[c]>0.0 {
+                    let gap=0.5*(a[i+10]+a[j+10]+a[b+10]+a[c+10])
+                    sweep(mut a,i,j,b,c,c,gap,false)
+                }
+            }
+            while at%2==1 {at/=2}
+            if at>0 {at+=1}
+        }
+    }
+}
+
+@export("bm_fabric_tree")
+pub fn fabric_tree() -> u32 { 1 }
+
 @export("bm_fabric")
 pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
     time:f32,wind:f32,reset:u32) -> u32 {
@@ -133,7 +225,8 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
     let edges=rows*12
     let first=edges+links.to_u64()*4
     let base=first+3*faces.to_u64()
-    if a.len()!=base+13824 && a.len()!=base+4096+links.to_u64() {return 0}
+    let tree=a.len()==base+13824+14*links.to_u64()+7*caps.to_u64()
+    if !tree && a.len()!=base+13824 && a.len()!=base+4096+links.to_u64() {return 0}
     if a.len()<base+13824 {return 0}
     for k in 0..links.to_u64() {
         let j=edges+4*k
@@ -179,7 +272,10 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
             }
         }
         if pass==2 {fabric_faces(mut a,n,first,faces.to_u64(),h)}
-        if pass==4 {fabric_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),first+3*faces.to_u64(),h,frame)}
+        if pass==4 {
+            if tree {all_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),base)}
+            else {fabric_edges(mut a,n,edges,links.to_u64(),caps.to_u64(),base,h,frame)}
+        }
     }
     1
 }
