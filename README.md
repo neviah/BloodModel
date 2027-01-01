@@ -26,7 +26,7 @@ The [studio guide](STUDIO.md) covers front-only depth estimates, creature profil
 
 This command creates a draft from one image. The detailed Lumi demonstration uses the [authored model](designs/lumi-studio.mjs) and [rig](designs/lumi.rig.json).
 
-Read the [development guide](DEVELOPMENT.md) for picture-only drafts, game exports, organic surfaces, creature rigs, material maps, swept contacts and cross-tool comparisons. The GitHub download above is the v0.5.0 release.
+Read the [development guide](DEVELOPMENT.md) for picture-only drafts, game exports, organic surfaces, creature rigs, material maps, swept contacts and cross-tool comparisons. The Windows link above downloads the latest public release.
 
 ![Pip, an original winged quadruped with continuous body geometry](examples/pip.png)
 
