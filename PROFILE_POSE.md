@@ -1,6 +1,6 @@
 # Profile poses and hidden hair
 
-Use a single isolated subject on a plain background. The profile is a **left-facing side view**. The humanoid input is **front-facing**. These commands require v0.6.0 or later.
+Use a single isolated subject on a plain background. The profile is a **left-facing side view**. The humanoid input is **front-facing**. These commands require a development build newer than v0.5.0.
 
 ```powershell
 .\bloodmodel.cmd examples\pip-input.png -Infer creature -AutoRig -Fit -Live -Name pip-inspect
@@ -24,4 +24,4 @@ node tools/verify_profiles.mjs anatomy-basics
 node tools/verify_profile_pose.mjs anatomy-poses
 ```
 
-The first tests a swimming form and two, three and four pairs of legs. The second tests bent legs with and without a dorsal peak. BloodModel v0.8.0 also tests Pip. It follows each side of a peak down to a local valley so a tall ear in front of the wing no longer hides the wing base. Pip gains six wing joints and a Flap clip. His mirrored profile texture still stretches over the muzzle. Review the resulting PNGs as well. Synthetic tests verify behavior on these shapes and cannot establish general recognition accuracy.
+The first tests a swimming form and two, three and four pairs of legs. The second tests bent legs with and without a dorsal peak. The development build also tests Pip. It follows each side of a peak down to a local valley so a tall ear in front of the wing no longer hides the wing base. Pip gains six wing joints and a Flap clip. His mirrored profile texture still stretches over the muzzle. Review the resulting PNGs as well. Synthetic tests verify behavior on these shapes and cannot establish general recognition accuracy.

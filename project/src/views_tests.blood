@@ -1,5 +1,20 @@
 namespace bloodmodel
 
+test "construction recipes distinguish shafts, rounded cases and soft forms" {
+    let pic=sample_image(true)
+    let s=canvas(pic,1.0)
+    let shaft=Piece {name:"rod",kind:"spindle",paint:[135,100,55],rows:[[1.0,1.0,0.0,1.0],[7.0,15.0,2.0,1.5]]}
+    assert shaft.construct(pic,mut s)
+    shaft.rows.push([9.0,17.0,1.0,1.5])
+    assert !shaft.construct(pic,mut s)
+    for kind in ["machined","tailored"] {
+        let piece=Piece {name:"case",kind:kind.clone(),paint:[55,80,90],rows:[[11.0,2.0,0.0,3.0,3.0],[11.0,9.0,1.0,6.0,5.0],[11.0,17.0,0.0,4.0,4.0]]}
+        assert piece.construct(pic,mut s)
+    }
+    assert s.parts.len()==3
+    for p in s.parts {assert p.valid()}
+}
+
 test "profile calibration uses depth, and back reverses X" {
     let v = math.Vec3.new(2.0, 3.0, 4.0)
     assert turn(v, 1).x == -4.0 && turn(v, 1).z == 2.0
@@ -36,4 +51,16 @@ test "wrapped spline ends make closed rings" {
     let s = canvas(sample_image(true), 1.0)
     assert s.surface("shell", 0xaaaaaa, rows, false)
     assert s.parts[0].points.len() == 50 && s.parts[0].valid()
+}
+
+test "fitting rejects cumulative stretch and mirrored normals" {
+    let s=canvas(sample_image(true),1.0)
+    s.oval("body",0xabcdef,10.0,10.0,0.0,5.0,7.0,5.0)
+    let t=s.clone()
+    for v in mut t.parts[0].points {v.x*=1.1}
+    assert within_strain(s,t)
+    for v in mut t.parts[0].points {v.x*=1.2}
+    assert !within_strain(s,t)
+    for v in mut t.parts[0].points {v.x/= -1.32}
+    assert !within_strain(s,t)
 }

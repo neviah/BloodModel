@@ -1,0 +1,85 @@
+namespace bloodmodel
+
+// Outsize hands can remain visible alongside both thighs. Follow the two
+// inside runs down from the hip and the outer runs up to the shoulders.
+priv fn long_gloves(mut recipe:Recipe,pic:image.Image,grid:Grid) {
+    let study=scan(pic,grid,"hands")
+    let strips=study.strips
+    let n=strips.len()
+    if n<40 {return}
+    let h=(study.bounds[3]-study.bounds[1]).to_f32()
+    let mid=(study.bounds[0]+study.bounds[2]).to_f32()*0.5
+    let hip:u64=0
+    let wrist:u64=0
+    let start:u64=0
+    let stop:u64=0
+    for j in (n/2)..(n*87/100) {
+        let a=strips[j]
+        if a.len()!=13 || a[5].to_f32()>=mid || a[7].to_f32()<=mid ||
+           (a[2]-a[1]).to_f32()<0.06*h || (a[11]-a[10]).to_f32()<0.06*h {continue}
+        if hip==0 {hip=j}
+        stop=j
+    }
+    if hip==0 || hip>n*77/100 || stop-hip<n/11 {return}
+    for j in (hip-n/4)..hip {
+        let a=strips[j]
+        if a.len()<10 || a[4].to_f32()>mid || a[a.len()-5].to_f32()<mid {continue}
+        if start==0 {start=j}
+        if wrist==0 && (a[2]-a[1]).to_f32()>0.041*h {wrist=j}
+    }
+    if start==0 || wrist<=start+2 || wrist+4>=hip {return}
+    let next:Vec<Piece> = []
+    for p in recipe.parts {
+        if p.name=="Head" || p.name=="Torso" {next.push(p.clone())}
+    }
+    if next.len()!=2 {return}
+    let boot=std.num.min(n-3,(stop+n)/2+2)
+    for side in 0..2 {
+        let suffix=if side==0 {""} else {" 2"}
+        let arm:Vec<Vec<f32>> = []
+        let hand:Vec<Vec<f32>> = []
+        let leg:Vec<Vec<f32>> = []
+        let shoe:Vec<Vec<f32>> = []
+        let root=strips[start]
+        let shoulder=if side==0 {root[4].to_f32()} else {root[root.len()-5].to_f32()}
+        cross_row(mut arm,strips[start-4][0].to_f32(),shoulder-h*0.028,shoulder+h*0.028,h*0.03,0.0)
+        for j in start..n {
+            let a=strips[j]
+            if a.len()<7 {return}
+            let outer=if side==0 {1u64} else {a.len()-3}
+            let l=a[outer].to_f32()
+            let r=a[outer+1].to_f32()
+            if j<=wrist {cross_row(mut arm,a[0].to_f32(),l,r,h*0.04,0.0)}
+            if j>=wrist && j<=stop && r-l<h*0.17 && r-l>=0.024*h {
+                cross_row(mut hand,a[0].to_f32(),l,r,h*0.080,0.012*h)
+            }
+            if j<hip {continue}
+            let index=if side==0 {1u64} else {a.len()-3}
+            if side==0 {
+                while index+3<a.len() && a[index+3].to_f32()<mid {index+=3}
+            } else {
+                while index>3 && a[index-2].to_f32()>mid {index-=3}
+            }
+            let x=a[index].to_f32()
+            let z=a[index+1].to_f32()
+            let w=z-x
+            if w>0.145*h && j<boot {
+                // The glove touches the outer edge of the thigh.
+                if side==0 {cross_row(mut leg,a[0].to_f32(),z-0.10*h,z,h*0.06,0.0)}
+                else {cross_row(mut leg,a[0].to_f32(),x,x+0.10*h,h*0.06,0.0)}
+            } else {
+                if j<=boot {cross_row(mut leg,a[0].to_f32(),x,z,h*0.06,0.0)}
+                if j>=boot {cross_row(mut shoe,a[0].to_f32(),x,z,h*0.08,0.0)}
+            }
+        }
+        if hand.len()<6 || leg.len()<4 || shoe.len()<2 {return}
+        let tail=hand[hand.len()-1].clone()
+        let y=strips[std.num.min(n-1,stop+3)][0].to_f32()
+        cross_row(mut hand,y,tail[0]-tail[3]*0.5,tail[0]+tail[3]*0.5,h*0.04,tail[2])
+        next.push(Piece {name:"Sleeve$suffix",kind:"loft",paint:section_paint(pic,arm),rows:move arm})
+        next.push(Piece {name:"Hand$suffix",kind:"loft",paint:section_paint(pic,hand),rows:move hand})
+        next.push(Piece {name:"Leg$suffix",kind:"loft",paint:section_paint(pic,leg),rows:move leg})
+        next.push(Piece {name:"Boot$suffix",kind:"loft",paint:section_paint(pic,shoe),rows:move shoe})
+    }
+    recipe.parts=move next
+}

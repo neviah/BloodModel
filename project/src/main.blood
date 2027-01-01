@@ -31,6 +31,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     if profile {argc-=1}
     let complete=argc>=4 && args[argc-1]=="--complete"
     if complete {argc-=1}
+    let review=argc>=4 && args[argc-1]=="--review"
+    if review {argc-=1}
     let budget:u64=0
     if argc>=5 && args[argc-2]=="--lod" {
         let .Ok(limit)=try std.json.decode<u64>(args[argc-1]) else { return 2 }
@@ -105,8 +107,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
                 return 2
             }
             if complete {
+                long_gloves(mut recipe,pic,grid)
                 separate_coat(mut recipe,pic,grid)
                 finish_back(mut recipe,pic)
+                bend_reach(mut recipe,shots)
+                infer_face(mut recipe,pic)
                 if shots.len()>1 && shots[1].cam.axis==1 {
                     infer_pack(mut recipe,shots)
                 }
@@ -114,6 +119,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
             let text=std.json.encode(recipe)
             let .Some(model)=from_recipe(pic,text) else {return 2}
             text_file("$stem.design.json",text)?
+            move model
+        },
+        "studio-robot" => {
+            if pic.w!=768 || pic.h!=768 {return 2}
+            studio_robot(pic)
+        },
+        "studio-pix" => {
+            if pic.w!=768 || pic.h!=768 {return 2}
+            let model=canvas(pic,1.65)
+            studio_pix(mut model)
             move model
         },
         "lumi" => {
@@ -254,6 +269,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         rig.ground=ground.clone()
         final_mesh(scene,rig,batch,separate)
     } else { final_mesh(scene,Armature {},batch,separate) }
+    if review {
+        review_shape(scene,pic,stem)?
+        let proof=if atlas.w>0 {cel_proof(scene,atlas)?} else {cel_proof(scene,pic)?}
+        std.sys.Fs.write_atomic("$stem.cel.png",proof)?
+    }
     let sheet = if atlas.w > 0 { scene.preview(atlas)? } else { scene.preview(pic)? }
     std.sys.Fs.write_atomic("$stem.png", sheet)?
     std.sys.Fs.write_atomic("$stem.glb", data)?

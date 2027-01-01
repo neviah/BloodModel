@@ -38,6 +38,15 @@ export function model({width,height,metres=1.8,origin=0}) {
   function sweep(name,paint,points) {
     add(name,'sweep',paint,points.map(([x,...v])=>[origin+x,...v]));
   }
+  function spindle(name,paint,a,b) {
+    add(name,'spindle',paint,[a,b].map(([x,...v])=>[origin+x,...v]));
+  }
+  function machined(name,paint,rows) {
+    add(name,'machined',paint,rows.map(([x,...v])=>[origin+x,...v]));
+  }
+  function tailored(name,paint,rows) {
+    add(name,'tailored',paint,rows.map(([x,...v])=>[origin+x,...v]));
+  }
   function loft(name,paint,rows,sub=1) {
     add(name,'loft',paint,smooth(rows,sub).map(([x,...v])=>[origin+x,...v]));
   }
@@ -140,6 +149,6 @@ export function model({width,height,metres=1.8,origin=0}) {
     writeFileSync(file,JSON.stringify({width,height,metres,parts})+'\n');
     console.log(parts.length,'parts',rows,'rows');
   }
-  return {parts,add,oval,sweep,loft,panel,rings,patch,shell,form,block,ribbon,box,eye,lock,lathe,save,
+  return {parts,add,oval,sweep,loft,panel,rings,patch,shell,form,block,ribbon,box,eye,lock,lathe,save,spindle,machined,tailored,
     smooth,sequence,steps,side,tau,sin,cos,abs,sqrt,min,max};
 }

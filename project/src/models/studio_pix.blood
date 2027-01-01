@@ -1,0 +1,175 @@
+namespace bloodmodel
+
+// Static interpretation of the pixiv VRM constraint sample, © 2022 pixiv Inc.
+// Measured from three 768px orthographic images. Z = 384 - profile X.
+// All surfaces are generated here. No source geometry or texture required.
+priv const PX_SKIN: u32 = 0xffe4d3
+priv const PX_HAIR: u32 = 0x724737
+priv const PX_TEE: u32 = 0xfffcf9
+priv const PX_INK: u32 = 0x332022
+
+// Drape independent eye layers and lashes over the actual cheek arc.
+priv fn px_eyes(mut s: Scene, a: f32, side: str) {
+    let start = s.parts.len()
+    let x = 384.0+a*18.4
+    s.oval("Porcelain sclera $side",0xfffefe,x,100.1,0.35,8.5,5.75,0.9)
+    s.oval("Limbal rim $side",PX_INK,x,100.1,1.0,5.35,5.7,0.55)
+    s.oval("Iris $side",0x71412b,x,100.2,1.35,4.7,5.0,0.48)
+    s.oval("Amber $side",0xd69043,x,102.9,1.66,3.65,2.2,0.38)
+    s.oval("Pupil $side",0x29151b,x,99.7,1.9,2.65,3.6,0.4)
+    s.oval("Catchlight $side",0xffffff,x-2.55,98.0,2.27,1.36,1.42,0.45)
+    s.oval("Spark $side",0xfff5cd,x+2.5,102.2,2.19,0.83,0.84,0.32)
+    s.sweep("Lid $side",PX_INK,[knot(x-a*8.6,100.0,0.9,0.15),knot(x-a*5.3,95.9,1.2,0.74),
+        knot(x,94.3,1.5,1.08),knot(x+a*5.5,95.5,1.25,1.32),knot(x+a*8.1,98.7,0.95,1.12),knot(x+a*8.5,101.9,0.81,0.2)])
+    s.sweep("Lash $side",PX_INK,[knot(x+a*4.0,95.4,1.1,0.7),knot(x+a*7.0,96.9,1.1,1.0),knot(x+a*11.3,94.6,0.72,0.13)])
+    s.sweep("Eyebrow $side",PX_HAIR,[knot(x-a*9.2,84.7,0.5,0.32),knot(x-a*1.0,83.0,0.52,1.0),knot(x+a*9.0,85.1,0.52,0.17)])
+    for i in start..s.parts.len() {
+        for v in mut s.parts[i].points {
+            let u = v.x / (41.5*s.scale)
+            v.z += s.scale*(5.0+39.0*(1.0-u*u).sqrt())
+        }
+    }
+    s.oval("Ear $side",PX_SKIN,384.0+a*38.0,107.5,6.0,5.2,10.6,6.5)
+    s.oval("Concha $side",0xf0b6a6,384.0+a*39.6,107.0,8.0,3.1,6.5,5.0)
+}
+
+priv fn px_head(mut s: Scene) {
+    tailored(mut s,"Skull and jaw",PX_SKIN,[row(384.0,34.0,0.0,8.0,10.0),row(384.0,48.0,2.0,33.0,34.0),
+        row(384.0,73.0,5.0,41.5,39.0),row(384.0,86.0,5.0,41.5,39.0),row(384.0,100.0,5.0,41.5,39.0),
+        row(384.0,110.0,7.0,39.6,37.2),row(384.0,116.0,11.0,36.2,33.5),row(384.0,125.0,16.0,27.0,28.6),
+        row(384.0,133.0,21.0,16.0,21.8),row(384.0,137.0,27.0,9.0,14.0),row(384.0,139.4,32.0,4.5,5.7),row(384.0,140.0,34.0,1.4,2.0)],0.0)
+    // Nose bridge and tip in the same surface as the cheek.
+    for v in mut s.parts[s.parts.len()-1].points {
+        let dy = (s.height-v.y/s.scale-115.5)/4.3
+        let dx = v.x/(s.scale*4.8)
+        if v.z>36.0*s.scale { v.z += 3.7*s.scale/(1.0+dx*dx+dy*dy) }
+    }
+    s.sweep("Smile",0xaa605e,[knot(378.4,125.9,44.8,0.15),knot(384.0,126.5,45.0,0.63),knot(389.6,125.9,44.8,0.15)])
+    s.oval("Lower lip",0xffc3b8,384.0,127.4,44.65,3.2,0.66,0.42)
+    px_eyes(mut s,-1.0,"R")
+    px_eyes(mut s,1.0,"L")
+    tailored(mut s,"Neck",PX_SKIN,[row(384.0,112.0,8.0,16.0,18.0),row(384.0,145.0,9.0,15.4,17.0),
+        row(384.0,151.0,9.0,18.0,19.0),row(384.0,159.0,10.0,37.0,27.0),row(384.0,170.0,10.0,38.0,26.0)],0.0)
+}
+
+priv fn px_hair(mut s: Scene) {
+    // Crown sweeps back behind the ears, leaving space for the forehead.
+    tailored(mut s,"Crown",PX_HAIR,[row(384.0,23.0,-4.0,4.0,5.0),row(384.0,25.5,-4.0,18.0,18.0),
+        row(384.0,36.0,-3.0,36.5,37.0),row(384.0,50.0,-3.0,45.5,47.0),row(384.0,65.0,-7.0,50.0,46.0),
+        row(384.0,84.0,-15.0,51.8,41.0),row(384.0,108.0,-26.0,53.0,30.0),row(384.0,141.0,-33.0,51.0,21.0),
+        row(384.0,165.0,-35.0,35.0,12.0)],0.0)
+    for i in 0..15 {
+        let u = (i.to_f32()-7.0)/7.0
+        let q = u*u
+        let h = 281.0+std.f32.sin(13.87*i.to_f32())*6.0
+        let tint:u32 = if i%3==0 {0x6b4435} else if i%3==1 {0x714737} else {0x764b3b}
+        tailored(mut s,"Rear tress $i",tint,[row(384.0+u*30.0,41.0,-26.0+q*20.0,5.0,5.0),
+            row(384.0+u*43.0,72.0,-45.0+q*31.0,8.5,11.5),row(384.0+u*47.5,116.0,-48.0+q*32.0,9.0,12.0),
+            row(384.0+u*54.0,171.0,-51.0+q*26.0,10.2,13.0),row(384.0+u*65.0,228.0,-61.0+q*25.0,11.0,12.0),
+            row(384.0+u*66.0,248.0,-60.0+q*26.0,8.5,11.0),row(384.0+u*64.0,266.0,-54.0+q*27.0,4.2,6.0),
+            row(384.0+u*53.0+std.f32.sin(u*7.0)*6.0,h,-39.0+q*26.0,0.45,0.65)],0.0)
+    }
+    for i in 0..2 {
+        let a:f32 = if i==0 {-1.0} else {1.0}
+        let x = 384.0+a*43.0
+        tailored(mut s,"Temple $i",PX_HAIR,[row(384.0+a*29.0,43.0,12.0,7.0,8.0),
+            row(x-5.0*a,63.0,18.0,11.0,16.0),row(x,88.0,17.0,9.0,17.0),row(x,121.0,22.0,8.0,10.0),
+            row(x+a*5.0,161.0,34.0,7.9,8.4),row(x+11.0*a,206.0,55.0,7.6,7.6),row(x+15.0*a,241.0,59.0,6.0,5.4),
+            row(x+13.0*a,255.0,58.0,3.8,3.4),row(x+3.0*a,269.0,53.0,0.45,0.48)],0.0)
+        s.sweep("Flyaway $i",0x865744,[knot(x,86.0,24.0,1.4),knot(x+10.0*a,175.0,41.0,2.2),
+            knot(x+20.0*a,226.0,65.0,1.9),knot(x+20.0*a,251.0,67.0,1.0),knot(x+12.0*a,270.0,65.0,0.24)])
+    }
+    for i in 0..6 {
+        let u = i.to_f32()/5.0
+        tailored(mut s,"Swept bang $i",if i%2==0 {0x794d3c} else {PX_HAIR},[
+            row(371.0+u*21.0,30.0,13.0,4.6,5.6),row(375.0+u*27.0,46.0,35.0-u*5.0,8.5,10.0),
+            row(382.0+u*34.0,65.0,44.0-u*u*16.0,8.2,10.0),row(395.0+u*29.0,81.0,44.0-u*u*19.0,6.2,6.2),
+            row(405.0+u*20.0,90.0+u*11.0,40.0-u*16.0,0.46,0.52)],0.0)
+    }
+    for i in 0..3 {
+        let u = i.to_f32()/2.0
+        tailored(mut s,"Short fringe $i",PX_HAIR,[row(371.0-u*8.0,36.0,21.0,6.0,5.0),row(366.0-u*14.0,53.0,33.0-u*10.0,10.0,11.0),
+            row(360.0-u*16.0,73.0,37.0-u*15.0,8.0,10.0),row(350.0-u*10.0,97.0+u*7.0,29.0-u*14.0,0.48,0.5)],0.0)
+    }
+    s.sweep("Parting",0x855746,[knot(371.0,43.0,37.0,1.0),knot(369.0,60.0,46.0,1.55),knot(372.0,86.0,44.0,0.2)])
+}
+
+priv fn px_arm(mut s: Scene,a:f32,side:str) {
+    tailored(mut s,"Sleeve $side",PX_TEE,[row(46.0,193.0,3.0,32.0,27.0),row(67.0,190.0,3.0,36.0,30.0),
+        row(91.0,180.0,3.0,29.5,27.0),row(125.0,172.0,3.0,26.4,24.8),row(136.0,172.0,3.0,26.5,24.8),
+        row(136.1,172.0,3.0,25.0,23.3),row(117.0,172.0,3.0,24.3,22.6)],a)
+    for v in mut s.parts[s.parts.len()-1].points {
+        let t = std.num.max(0.0,(v.x*a/s.scale-90.0)/46.0)
+        v.x -= a*t*(v.y-596.0*s.scale)*0.26
+    }
+    tailored(mut s,"Arm $side",PX_SKIN,[row(74.0,177.0,2.0,16.5,18.0),row(128.0,175.0,2.0,12.5,14.0),
+        row(148.0,175.0,2.0,11.2,11.8),row(172.0,175.0,3.0,13.4,13.2),row(220.0,175.0,4.0,8.1,9.4),
+        row(235.0,175.0,4.0,6.5,9.5),row(251.0,175.0,5.0,7.6,14.2),row(273.0,175.0,5.0,6.1,15.3),
+        row(279.0,175.0,5.0,3.0,13.0)],a)
+    for i in 0..4 {
+        let z=15.8-i.to_f32()*7.1
+        let tip:f32=if i==0 {305.0} else if i==1 {310.0} else if i==2 {307.0} else {299.0}
+        s.sweep("Finger $side $i",PX_SKIN,[knot(384.0+a*270.0,174.4,z,4.2),knot(384.0+a*287.0,174.0,z,3.5),
+            knot(384.0+a*(tip-2.3),173.6,z,2.9),knot(384.0+a*tip,173.7,z,1.25)])
+    }
+    s.sweep("Thumb $side",PX_SKIN,[knot(384.0+a*244.0,177.0,11.0,6.4),knot(384.0+a*255.0,182.0,19.0,5.6),
+        knot(384.0+a*273.0,182.0,24.0,3.7),knot(384.0+a*278.0,182.0,24.0,1.35)])
+}
+
+priv fn px_leg(mut s: Scene,a:f32,side:str) {
+    let x=384.0+a*35.2
+    tailored(mut s,"Shorts $side",0x22212a,[row(x-a*9.0,350.0,14.0,33.0,39.0),
+        row(x-a*6.0,374.0,14.0,37.5,41.0),row(x-a*3.0,386.0,11.0,41.5,46.0),row(x,402.0,10.0,38.7,45.0),
+        row(x,425.0,9.0,36.2,44.0)],0.0)
+    s.sweep("Outseam $side",0x454450,[knot(x+a*31.0,374.0,14.0,0.87),knot(x+a*38.2,386.0,11.0,1.0),
+        knot(x+a*38.2,402.0,10.0,0.96),knot(x+a*37.0,415.0,10.0,0.85)])
+    s.loft("Rolled cuff $side",0x302f37,[row(x,414.0,9.0,38.0,45.8),row(x,415.0,9.0,39.0,46.2),
+        row(x,427.0,9.0,38.6,45.9),row(x,428.5,9.0,37.7,45.3)])
+    for v in mut s.parts[s.parts.len()-1].points { v.y += 0.09*a*(v.x-a*35.2*s.scale) }
+    tailored(mut s,"Leg $side",PX_SKIN,[row(x,396.0,11.0,31.5,34.5),row(x+a*2.0,426.0,12.0,27.3,30.0),
+        row(x+a*2.0,469.0,11.0,21.5,25.0),row(x,506.0,8.0,17.2,22.0),row(x,522.0,6.0,15.7,21.5),
+        row(x+a*1.8,541.0,0.0,15.5,20.5),row(x+a*3.0,575.0,-6.0,18.9,23.3),
+        row(x+a*2.5,601.0,-7.0,17.4,21.0),row(x,660.0,-5.0,11.6,15.3),
+        row(x,687.0,-3.0,10.9,15.0),row(x,710.0,0.0,14.2,20.0)],0.0)
+    s.loft("Sock $side",0xfaf5ef,[row(x,697.0,0.0,13.2,18.0),row(x,711.0,3.0,14.8,21.3)])
+    tailored(mut s,"Sneaker $side",0x22242d,[row(x,705.0,3.0,13.7,21.0),row(x,709.0,5.0,15.1,26.6),
+        row(x,720.0,13.0,17.0,36.0),row(x,728.0,22.0,18.2,45.6),row(x,737.5,24.0,18.0,48.8)],0.0)
+    s.loft("Rubber sole $side",0xfffdfa,[row(x,735.4,24.0,18.3,48.9),row(x,737.0,24.0,18.7,49.3),
+        row(x,743.0,24.0,18.7,49.3),row(x,745.0,24.0,17.4,48.1)])
+    for i in 0..4 {
+        let y=711.0+i.to_f32()*3.9
+        let z=33.0+i.to_f32()*6.4
+        s.sweep("Lacing $side $i",0xdcdadd,[knot(x-7.5,y,z-4.6,0.95),knot(x,y-1.4,z,1.0),knot(x+7.5,y,z-4.6,0.95)])
+    }
+    s.sweep("Side tape $side",0xffffff,[knot(x+a*12.0,709.5,16.0,4.0),knot(x+a*15.5,721.0,27.0,4.1),knot(x+a*16.2,733.0,36.0,3.8)])
+}
+
+pub fn studio_pix(mut s: Scene) {
+    px_head(mut s)
+    px_hair(mut s)
+    let start=s.parts.len()
+    tailored(mut s,"Cotton jersey",0xfcf8f4,[row(384.0,152.0,6.0,26.0,19.0),row(384.0,160.0,7.0,56.0,28.0),
+        row(384.0,179.0,9.0,73.0,34.0),row(384.0,205.0,19.0,69.0,43.0),row(384.0,225.0,23.0,65.0,48.0),
+        row(384.0,257.0,22.0,61.5,48.0),row(384.0,311.0,18.0,67.5,52.0),row(384.0,369.0,14.0,77.0,57.0),
+        row(384.0,373.0,14.0,77.4,57.2)],0.0)
+    s.loft("Folded hem",0xf4efeb,[row(384.0,364.0,14.3,76.1,56.9),row(384.0,365.0,14.3,77.0,57.7),
+        row(384.0,372.0,14.0,78.3,58.0),row(384.0,374.0,14.0,78.2,57.9)])
+    s.loft("Topstitch",0xe2dcd9,[row(384.0,365.6,14.3,77.2,57.9),row(384.0,366.9,14.3,77.5,58.1)])
+    s.loft("Rib collar",0xe8dfdc,[row(384.0,150.8,7.0,24.4,19.0),row(384.0,152.0,7.0,31.0,22.7),
+        row(384.0,156.0,7.0,38.0,26.7),row(384.0,159.0,7.0,43.0,28.9)])
+    for i in start..s.parts.len() {
+        for v in mut s.parts[i].points {
+            let t=(s.height-v.y/s.scale-152.0)/221.0
+            let x=v.x/s.scale
+            let w=(v.z/s.scale-16.0)/54.0
+            let fold=3.2*std.f32.sin(x*0.145+t*2.0)+1.4*std.f32.sin(x*0.29-t*6.0)
+            v.z += w*s.scale*t*fold
+            v.y += t*t*t*4.0*s.scale*std.f32.cos(x*0.041)
+            if t<0.12 && w>0.0 { v.y -= 22.0*w*s.scale*(1.0-t/0.12) }
+        }
+    }
+    px_arm(mut s,1.0,"L")
+    px_arm(mut s,-1.0,"R")
+    px_leg(mut s,1.0,"L")
+    px_leg(mut s,-1.0,"R")
+}

@@ -26,6 +26,7 @@ detail=0
 game=0
 batch=0
 complete=0
+review=0
 profile=0
 terrain=
 pbr=0
@@ -43,6 +44,7 @@ while [[ ${1:-} == --* ]]; do
       --terrain) terrain="${2:?Expected terrain JSON}"; shift ;;
       --batch) batch=1 ;;
       --complete) complete=1 ;;
+      --review) review=1 ;;
       --profile) profile=1 ;;
       --lod) lod="${2:?Expected triangle count}"; shift ;;
       --infer) infer="${2:?Expected figure, creature or object}"; shift ;;
@@ -68,6 +70,7 @@ if [[ -n "$lod" ]]; then
     if (( game )) || [[ ! "$lod" =~ ^[1-9][0-9]{0,7}$ ]]; then echo 'Choose --game or --lod COUNT' >&2; exit 2; fi
     extra+=(--lod "$lod")
 fi
+if (( review )); then extra+=(--review); fi
 if (( complete )); then extra+=(--complete); fi
 if (( profile )); then extra+=(--profile); fi
 if [[ -n "$terrain" ]]; then extra+=(--terrain "$terrain"); fi
@@ -106,7 +109,7 @@ if [[ -n "$terrain" ]]; then stem="$stem-trail"; fi
 if (( game )); then stem="$stem-levels"; fi
 if (( pbr )); then stem="$stem-pbr"; fi
 for suffix in '' .side .back; do
-    for ext in png glb game.glb distance.glb design.json anatomy.json study.json mask.png match.json overlap.png views.json atlas.png studio.png live.html rig.json physics.json refine.json refine.png; do
+    for ext in png glb game.glb distance.glb design.json anatomy.json study.json mask.png match.json overlap.png views.json atlas.png studio.png clay.png cel.png live.html rig.json physics.json refine.json refine.png; do
         for arg in "$@" "${extra[@]}"; do
             if [[ "$stem$suffix.$ext" -ef "$arg" ]]; then
                 echo 'Output would overwrite an input' >&2

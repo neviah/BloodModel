@@ -1,6 +1,6 @@
 // Repeat the candidate arm against locally cached cardinal inputs and spin meshes.
 import {execFileSync as run} from 'node:child_process';
-import {readFileSync as read,writeFileSync as write,mkdirSync,copyFileSync} from 'node:fs';
+import {readFileSync as read,writeFileSync as write,mkdirSync,copyFileSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 const [source,label,spin]=process.argv.slice(2);
 if (![source,label].every(s=>/^[a-z][a-z0-9_-]{0,35}$/i.test(s??''))) throw Error('node tools/recheck_panel.mjs SOURCE_LABEL NEW_LABEL');
@@ -24,6 +24,15 @@ for(const [i,row] of saved.subjects.entries()){
   }
   run(exe,[dir+'/front.png','figure',stem,'fit','-',dir+'/side.png',dir+'/back.png','off','-','-','--complete']);
   let mesh=dir+'/body.glb';
+  // A previous recheck may have tested a different spin revision.
+  // Keep its exact output rather than silently reverting to the first run.
+  if(!spin && row.spinGLB && digest(mesh)!==row.spinGLB){
+    const parent=saved.spinCache??source;
+    if(!/^[a-z][a-z0-9_-]{0,35}$/i.test(parent))throw Error('Invalid spin cache');
+    mesh='generated/'+parent+'/spin-'+i+'/body.glb';
+    if(!existsSync(mesh)||digest(mesh)!==row.spinGLB)throw Error('Missing matching spin mesh');
+    results.spinCache=parent;
+  }
   if(spin){
     const temp=folder+'/spin-'+i;
     mkdirSync(temp);

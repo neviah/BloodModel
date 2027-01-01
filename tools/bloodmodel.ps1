@@ -6,6 +6,7 @@ param(
     [switch] $AutoRig,
     [ValidateSet('figure','object','creature')][string] $Infer,
     [switch] $Complete,
+    [switch] $Review,
     [switch] $Profile,
     [switch] $Batch,
     [string] $Terrain,
@@ -125,6 +126,7 @@ if ($Image) {
         $model = $Design
     }
     if ($Lod) { $options += '--lod',"$Lod" }
+    if ($Review) {$options += '--review'}
     if ($Complete) {$options += '--complete'}
     if ($Profile) {$options += '--profile'}
     if ($Terrain) {
@@ -235,7 +237,7 @@ if ($Image) {
     if (!(Test-Path -LiteralPath $program)) { throw 'Run .\bloodmodel.cmd -Setup once to compile the generator.' }
     $stem = "generated\$Name"
     foreach ($suffix in '','.side','.back') {
-        foreach ($ext in 'png','glb','game.glb','distance.glb','design.json','anatomy.json','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','studio.png','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
+        foreach ($ext in 'png','glb','game.glb','distance.glb','design.json','anatomy.json','study.json','mask.png','match.json','overlap.png','views.json','atlas.png','studio.png','clay.png','cel.png','pose.json','pose.png','live.html','rig.json','physics.json','refine.json','refine.png') {
             if ("$root\$stem$suffix.$ext" -in $inputs) { throw 'Choose a different -Name to protect the input.' }
         }
     }

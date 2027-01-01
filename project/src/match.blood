@@ -102,14 +102,14 @@ priv fn adjust(mut s: Scene, g: Grid, model: Vec<bool>) {
 }
 
 priv fn warp(mut s: Scene, g: Grid, model: Vec<bool>, vertical: bool) {
-    warp_bands(mut s,g,model,vertical,24,false)
+    warp_bands(mut s,g,model,vertical,12)
 }
 
 // Coarse-to-fine horizontal registration. One transform per height keeps
 // neighbouring components together. Finer passes allow smaller corrections.
-priv fn warp_bands(mut s:Scene,g:Grid,model:Vec<bool>,vertical:bool,bands:u64,wide:bool) {
+priv fn warp_bands(mut s:Scene,g:Grid,model:Vec<bool>,vertical:bool,bands:u64) {
     let res=bands.to_f32()
-    let limit=if wide {1.5} else {24.0/res}
+    let limit=1.0f32
     let src = extent(model, g.w)
     let dst = extent(g.mask, g.w)
     if src[3] <= src[1] || src[2] <= src[0] { return }
@@ -141,6 +141,12 @@ priv fn warp_bands(mut s:Scene,g:Grid,model:Vec<bool>,vertical:bool,bands:u64,wi
         }
         controls.push(total.scale(1.0 / std.num.max(weights, 0.001)))
     }
+    // Smooth displacement and scale together before interpolation. A lone
+    // thin row at a cuff must not pull an entire neighbouring limb with it.
+    let raw=controls.clone()
+    for k in 1..bands {
+        controls[k]=raw[k].scale(0.5).add(raw[k-1].add(raw[k+1]).scale(0.25))
+    }
     let scale = s.scale * g.step
     let cx = s.width * 0.5 / g.step
     let bottom = s.height / g.step
@@ -167,7 +173,7 @@ priv fn measure(mut s: Scene, g: Grid, fit: bool, stem: str)
         adjust(mut candidate, g, mask)
         let trial = projection(candidate, g)
         let result = overlap(g, trial)
-        let valid = result.after > report.before
+        let valid = result.after > report.before && within_strain(s,candidate)
         for p in candidate.parts { if !p.valid() { valid = false } }
         if valid {
             result.before = report.before

@@ -36,6 +36,27 @@ for(const hem of [510,630]){
     assert(!parts.some(p=>p.name==='Side tail'+suffix));
     assert.equal(parts.find(p=>p.name==='Boot'+suffix).kind,'rings');
   }
-  assert(Math.abs(parts.find(p=>p.name==='Torso').rows.at(-1)[1]-hem)<12);
+  const torso=parts.find(p=>p.name==='Torso');
+  const robe=parts.find(p=>p.name==='Robe');
+  if(hem===510){
+    assert(!robe,'Short hem should not trigger hidden leg inference');
+    assert(Math.abs(torso.rows.at(-1)[1]-hem)<12);
+  } else {
+    assert.equal(robe.kind,'panel');
+    assert(Math.abs(robe.rows.at(-1)[2]-hem)<12);
+    assert(robe.rows[0][2]<torso.rows.at(-1)[1]&&torso.rows.at(-1)[1]<500);
+    for(const ring of robe.rows){
+      assert.equal(ring.length,148);
+      assert(ring[0]>0);
+      assert(Math.abs(ring[1]-ring.at(-3))<0.01);
+      assert(Math.abs(ring[3]-ring.at(-1))<0.01);
+    }
+    for(const leg of parts.filter(p=>p.name.startsWith('Leg'))){
+      assert(leg.rows[0][1]<450&&leg.rows.at(-1)[1]>hem);
+      assert(Math.max(...leg.rows.map(r=>r[3]))<40,'Hem must not inflate concealed thighs');
+    }
+    const {joints}=JSON.parse(readFileSync(out+'.rig.json'));
+    assert.equal(joints.filter(p=>p.name.startsWith('Panel')).length,24);
+  }
   console.log('PASS independent hand and hem positions',hem);
 }

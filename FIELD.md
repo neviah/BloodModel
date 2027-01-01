@@ -1,6 +1,6 @@
 # Measuring clothing, rigid shapes and visible loads
 
-BloodModel v0.8.0 follows sustained gaps between the torso and both arms. On wide poses it samples each sleeve separately and stops the hands where they disappear. The middle interval continues to the hem. Straight, parallel boot edges suggest a structured sole. A flat crown with nearly vertical sides and a sharp shoulder transition suggests a rigid head. Those drafts use beveled rings. See [backpacks](PACK.md) for side and rear evidence, [portrait detail](PORTRAIT.md) for authored faces and [cloth contact](SENSING.md) for runtime settings.
+The development build follows sustained gaps between the torso and both arms. On wide poses it samples each sleeve separately and stops the hands where they disappear. The middle interval continues to the hem. Straight, parallel boot edges suggest a structured sole. A flat crown with nearly vertical sides and a sharp shoulder transition suggests a rigid head. Those drafts use beveled rings. See [backpacks](PACK.md) for side and rear evidence, [portrait detail](PORTRAIT.md) for authored faces and [cloth contact](SENSING.md) for runtime settings.
 
 ```powershell
 .\bloodmodel.cmd references\hero.png -Infer figure -Complete -Side references\profile.png -Back references\rear.png -Fit -Texture -Name measured
@@ -12,7 +12,7 @@ Omit missing views. Use an upright front and a left-facing profile. The rear vie
 
 ## Diagonal silhouette tests
 
-| Character | v0.7.0 | v0.8.0 | BloodLathe |
+| Character | v0.7.0 | Development | BloodLathe |
 |---|---:|---:|---:|
 | Scout | 90.18% | 95.13% | 90.07% |
 | Unit | 84.44% | 92.41% | 82.83% |

@@ -1,6 +1,6 @@
 # Separating long coats from legs
 
-BloodModel v0.8.0 checks for a long open coat during `-Infer figure -Complete`. Use a front-facing upright figure with a clear gap between the boots and the hanging sides of the coat.
+The development build checks for a long open coat during `-Infer figure -Complete`. Use a front-facing upright figure with a clear gap between the boots and the hanging sides of the coat.
 
 ```powershell
 .\bloodmodel.cmd references\hero.png -Infer figure -Complete -Fit -Name hero-layers

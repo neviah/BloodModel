@@ -1,0 +1,105 @@
+namespace bloodmodel
+
+// Require a continuous, flared lower garment that hides the upper legs.
+// A long torso on its own is weak evidence, particularly on armoured figures.
+priv fn dress_candidate(rows:Vec<Vec<f32>>,top:f32,h:f32) -> bool {
+    let n=rows.len()
+    if n<12 || h<60.0 || rows[n-1][1]<top+0.685*h {return false}
+    let waist=0.0f32
+    let width=0.0f32
+    let samples:u64=0
+    for r in rows {
+        let t=(r[1]-top)/h
+        if t>=0.41 && t<0.49 {waist=std.num.max(waist,r[3])}
+        if t>0.55 {
+            width=std.num.max(width,r[3])
+            if r[3]>0.115*h {samples+=1}
+        }
+    }
+    waist>0.045*h && width>1.18*waist && samples>=5
+}
+
+priv fn dress_layers(mut design:Recipe,pic:image.Image) {
+    let top=pic.h.to_f32()
+    let floor=0.0f32
+    let body=design.parts.len()
+    let legs:Vec<u64> = []
+    for i in 0..design.parts.len() {
+        let p=design.parts[i]
+        if p.name.starts_with("Coat ") {return}
+        if p.name=="Head" {top=p.rows[0][1]}
+        if p.name=="Torso" && p.kind=="section" {body=i}
+        if p.name.starts_with("Boot") {floor=std.num.max(floor,p.rows[p.rows.len()-1][1])}
+        if (p.name=="Leg" || p.name=="Leg 2") && p.kind=="section" && p.rows.len()>=3 {legs.push(i)}
+    }
+    let h=floor-top
+    if legs.len()!=2 || body==design.parts.len() {return}
+    let torso=design.parts[body].clone()
+    let rows=torso.rows.clone()
+    if !dress_candidate(rows,top,h) {return}
+    let hip=top+0.55*h
+    let waist=top+0.48*h
+    let hem=rows[rows.len()-1][1]
+    let shell:Vec<Vec<f32>> = []
+    let upper:Vec<Vec<f32>> = []
+    let cloth:Vec<Vec<f32>> = []
+    let mid=rows[rows.len()/2][0]
+    for r in rows {
+        if r[1]<=hip+0.025*h {
+            let u=r.clone()
+            let tuck=smooth_unit((r[1]-waist)/(0.055*h))
+            for k in 3..6 {u[k]*=1.0-0.21*tuck}
+            upper.push(move u)
+        }
+        if r[1]<waist {continue}
+        if r[3]<0.071*h {return}
+        cloth.push(r.clone())
+        let t=(r[1]-waist)/(hem-waist)
+        let ring:Vec<f32> = [0.002*h]
+        // A thin wrap with a rear seam, open underneath. Projected width
+        // follows each measured interval. Add shallow folds toward the hem.
+        for j in 0..=48 {
+            let angle=(j.to_f32()/48.0-0.25)*std.f32.TAU
+            let (sn,cs)=std.f32.sin_cos(angle)
+            let fold=1.0-0.035*t*t*(1.0-std.f32.cos(8.0*angle))
+            let depth=std.num.max(if sn>0.0 {r[4]} else {r[5]},r[3]*0.66)
+            ring.push(r[0]+cs*r[3]*fold)
+            ring.push(r[1])
+            ring.push(r[2]+sn*depth*fold)
+        }
+        shell.push(move ring)
+    }
+    if shell.len()<4 || upper.len()<4 {return}
+    let edits=design.parts.clone()
+    for id in legs {
+        let p=design.parts[id].clone()
+        // The overlap strip and the hip strip both contain the hem.
+        // Pick the first exposed leg below the final central interval.
+        let visible=p.rows[2]
+        if visible[1]<=hip || visible[3]>h*0.095 {return}
+        let side=if p.name=="Leg" {-1.0f32} else {1.0f32}
+        let limb:Vec<Vec<f32>> = []
+        for i in 0..10 {
+            let t=i.to_f32()/10.0
+            let taper=smooth_unit(t)
+            let x=(mid+side*h*0.048)*(1.0-taper)+visible[0]*taper
+            let radius=std.num.min(0.046*h,visible[3]*1.25)*(1.0-taper)+visible[3]*taper
+            limb.push([x,hip+(visible[1]-hip)*t,0.0,radius,radius*1.04,radius*1.13])
+        }
+        for j in 2..p.rows.len() {limb.push(p.rows[j].clone())}
+        edits[id].rows=move limb
+    }
+    edits[body].paint=section_paint(pic,upper)
+    edits[body].rows=move upper
+    edits.push(Piece {name:"Robe",kind:"panel",paint:section_paint(pic,cloth),rows:move shell})
+    design.parts=move edits
+}
+
+test "long flared garment needs a sustained hem and distinct waist" {
+    let rows:Vec<Vec<f32>> = []
+    for i in 0..24 {rows.push([50.0,30.0+i.to_f32()*2.0,0.0,9.0])}
+    assert !dress_candidate(rows,0.0,100.0)
+    for i in 16..24 {rows[i][3]=15.0}
+    assert dress_candidate(rows,0.0,100.0)
+    assert !dress_candidate(rows,0.0,125.0)
+}

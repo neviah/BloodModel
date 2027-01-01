@@ -1,0 +1,186 @@
+namespace bloodmodel
+
+// RobotExpressive study. Measured from the three 768 px neutral renderings.
+// Image coordinates in pixels. Profile X = 399 - depth. The original
+// RobotExpressive design by Tomás Laulhé and Don McCurdy is CC0.
+priv const ENAMEL_YELLOW: u32 = 0xde9e35
+priv const ROBO_STEEL: u32 = 0xb6b4af
+priv const ROBO_RIM: u32 = 0x787778
+priv const ROBO_INK: u32 = 0x30323b
+priv const ROBO_SEAL: u32 = 0x4f4640
+priv const ROBO_BRASS: u32 = 0xba7927
+
+priv fn robo_belt(mut s: Scene, name: str, x: f32, y: f32, r: f32, depth: f32, h: f32, count: u64) {
+    s.loft("$name band",ROBO_STEEL,[
+        row(x,y-h,0.0,r-4.0,depth-4.0),row(x,y-h,0.0,r-2.0,depth-2.0),
+        row(x,y-h+2.0,0.0,r,depth),row(x,y+h-2.0,0.0,r,depth),
+        row(x,y+h,0.0,r-2.0,depth-2.0),row(x,y+h,0.0,r-4.0,depth-4.0)])
+    for i in 0..count {
+        let (sn,cs)=std.f32.sin_cos((i.to_f32()-0.4)*std.f32.TAU/count.to_f32())
+        let size=if count>15 {5.8f32} else {3.6f32}
+        spindle(mut s,"$name rivet $i",ENAMEL_YELLOW,
+            knot(x+(r-3.0)*sn,y,(depth-3.0)*cs,size),
+            knot(x+(r+3.8)*sn,y,(depth+3.8)*cs,size))
+    }
+}
+
+priv fn robo_eye(mut s: Scene, sign: f32, side: str) {
+    let x=344.0+sign*111.0
+    let h=169.0
+    let z=if sign>0.0 {187.0f32} else {157.0f32}
+    let step=if sign>0.0 {0.28f32} else {-0.55f32}
+    spindle(mut s,"$side optical mount",ROBO_SEAL,knot(x-step*88.0,h,z-88.0,55.0),knot(x,h,z,65.0))
+    spindle(mut s,"$side graphite bezel",ROBO_INK,knot(x-step*12.0,h,z-12.0,66.0),knot(x+step*10.0,h,z+10.0,65.0))
+    spindle(mut s,"$side lens rim",0x55565e,knot(x+step*8.0,h,z+8.0,60.0),knot(x+step*13.0,h,z+13.0,60.0))
+    s.oval("$side convex lens",0x2b303a,x+step*12.0,h,z+12.0,57.0,57.0,20.0)
+    let n=s.parts.len()-1
+    for v in mut s.parts[n].points {
+        v.z-=(v.x-(x+step*12.0-s.width*0.5)*s.scale)*step
+    }
+    // Offset bracket behind a raised bent eyebrow.
+    let bx=345.0+sign*106.0
+    let bz=if sign>0.0 {180.0f32} else {139.0f32}
+    spindle(mut s,"$side servo",ROBO_RIM,knot(bx,89.0,37.0,9.0),knot(bx,82.0,bz,9.0))
+    machined(mut s,"$side brow",ROBO_INK,[
+        row(bx,67.0,bz,66.0,11.0),row(bx,68.0,bz,70.0,14.0),row(bx,70.0,bz,72.0,16.0),
+        row(bx,89.0,bz,72.0,16.0),row(bx,92.0,bz,70.0,14.0),row(bx,92.5,bz,66.0,11.0)])
+    let m=s.parts.len()-1
+    for v in mut s.parts[m].points {
+        let dx=v.x-(bx-s.width*0.5)*s.scale
+        v.z-=dx*step
+        v.y-=dx*sign*0.047
+    }
+}
+
+priv fn robo_dome(mut s: Scene) {
+    let start=s.parts.len()
+    let x=375.0f32
+    s.loft("Spun enamel dome",ENAMEL_YELLOW,[
+        row(x,23.0,0.0,8.0,8.0),row(x,24.0,0.0,29.0,27.0),row(x,28.0,0.0,59.0,56.0),
+        row(x,36.0,0.0,94.0,88.0),row(x,47.0,0.0,123.0,116.0),row(x,61.0,0.0,146.0,138.0),
+        row(x,80.0,0.0,166.0,157.0),row(x,101.0,0.0,182.0,172.0),row(x,129.0,0.0,193.0,183.0),
+        row(x,149.0,0.0,194.0,184.0),row(x,241.0,0.0,194.0,184.0),row(x,256.0,0.0,191.0,181.0)])
+    robo_belt(mut s,"Temple",x,137.0,201.0,194.0,15.0,24)
+    s.loft("Lower bumper",ROBO_STEEL,[
+        row(x,237.0,0.0,187.0,179.0),row(x,237.0,0.0,201.0,193.0),row(x,240.0,0.0,205.0,197.0),
+        row(x,263.0,0.0,205.0,197.0),row(x,268.0,0.0,203.0,195.0),row(x,287.0,0.0,184.0,176.0),
+        row(x,292.0,0.0,175.0,167.0),row(x,295.0,0.0,155.0,147.0),row(x,295.0,0.0,127.0,120.0)])
+    for i in 0..24 {
+        let (sn,cs)=std.f32.sin_cos((i.to_f32()-0.7)*std.f32.TAU/24.0)
+        spindle(mut s,"Bumper bolt $i",ENAMEL_YELLOW,knot(x+201.0*sn,251.0,193.0*cs,6.0),knot(x+210.0*sn,251.0,202.0*cs,6.0))
+    }
+    robo_eye(mut s,-1.0,"Right")
+    robo_eye(mut s,1.0,"Left")
+    // Rigid head tilt from the two circumferential bands.
+    for i in start..s.parts.len() {
+        for v in mut s.parts[i].points {
+            let a=v.x-(x-s.width*0.5)*s.scale
+            let b=v.y-(s.height-163.0)*s.scale
+            let c=v.z
+            let h=b*0.99755+c*0.06994
+            v.z=c*0.99755-b*0.06994
+            v.y+=h*0.9992+a*0.03999-b
+            v.x-=h*0.03999+a*0.0008
+        }
+    }
+}
+
+priv fn robo_hand(mut s: Scene, sign: f32, side: str) {
+    let elbow=377.0+sign*148.0
+    let cuff=381.0+sign*180.0
+    let palm=384.0+sign*214.0
+    let bias=if sign>0.0 {-19.0f32} else {0.0f32}
+    let h=510.0+bias*0.3
+    let y=600.0+bias
+    // Bent forearm with independently turned cuff and painted shell.
+    spindle(mut s,"$side forearm",ENAMEL_YELLOW,knot(elbow,458.0,-20.0,19.0),knot(cuff,h,65.0,47.0))
+    spindle(mut s,"$side cuff seal",ROBO_SEAL,knot(cuff-sign*7.0,h-12.0,47.0,51.0),knot(cuff,h,65.0,52.0))
+    spindle(mut s,"$side cuff",ROBO_STEEL,knot(cuff-sign*4.0,h-7.0,54.0,56.0),knot(cuff+sign*2.0,h+4.0,71.0,56.0))
+    spindle(mut s,"$side gauntlet",ENAMEL_YELLOW,knot(cuff,h,65.0,51.0),knot(palm,y,151.0,38.0))
+    // Palm bends in to meet a curled three-digit gripper.
+    machined(mut s,"$side metacarpal shell",ENAMEL_YELLOW,[
+        row(palm-sign*9.0,y-29.0,132.0,22.0,23.0),row(palm,y-12.0,149.0,37.0,37.0),
+        row(palm,y+4.0,155.0,38.0,40.0),row(palm-sign*12.0,y+56.0,181.0,34.0,43.0),
+        row(palm-sign*19.0,y+74.0,186.0,32.0,36.0),row(palm-sign*25.0,y+84.0,186.0,25.0,29.0),
+        row(palm-sign*26.0,y+87.0,186.0,18.0,23.0)])
+    for i in 0..3 {
+        let offset=i.to_f32()-1.0
+        let x=palm-sign*31.0
+        let fy=y+74.0+offset*18.0
+        let fz=186.0-offset*22.0
+        spindle(mut s,"$side finger $i socket",ROBO_RIM,knot(x,fy,fz,14.0),knot(x-sign*12.0,fy+1.0,fz,14.0))
+        spindle(mut s,"$side finger $i",ROBO_STEEL,knot(x-sign*8.0,fy,fz,13.0),knot(x-sign*41.0,fy-3.0,fz,13.0))
+        s.oval("$side finger $i joint",ROBO_RIM,x-sign*39.0,fy-3.0,fz,12.0,12.0,12.0)
+        spindle(mut s,"$side finger $i pad",ROBO_STEEL,knot(x-sign*39.0,fy-3.0,fz,12.0),knot(x-sign*44.0,fy-21.0,fz-7.0,11.0))
+    }
+    let thumb=palm-sign*26.0
+    s.oval("$side opposing hinge",ROBO_RIM,thumb,y-25.0,145.0,19.0,19.0,19.0)
+    spindle(mut s,"$side thumb",ROBO_STEEL,knot(thumb,y-25.0,145.0,17.0),knot(thumb-sign*27.0,y-14.0,167.0,15.0))
+    spindle(mut s,"$side thumb tip",ROBO_STEEL,knot(thumb-sign*26.0,y-15.0,166.0,15.0),knot(thumb-sign*22.0,y-3.0,182.0,12.0))
+}
+
+priv fn robo_arm(mut s: Scene, sign: f32, side: str) {
+    let x=378.0+sign*96.0
+    let elbow=377.0+sign*148.0
+    spindle(mut s,"$side shoulder cap",ROBO_STEEL,knot(x-sign*36.0,358.0,0.0,34.0),knot(x-sign*3.0,358.0,0.0,34.0))
+    spindle(mut s,"$side bearing",ROBO_RIM,knot(x-sign*6.0,358.0,0.0,26.0),knot(x,358.0,0.0,24.0))
+    s.oval("$side shoulder",ENAMEL_YELLOW,x,358.0,0.0,17.0,20.0,20.0)
+    spindle(mut s,"$side polished rod",ENAMEL_YELLOW,knot(x,358.0,0.0,7.0),knot(elbow,458.0,-20.0,7.0))
+    spindle(mut s,"$side bushing",ROBO_BRASS,knot(elbow-sign*15.0,428.0,-14.0,9.0),knot(elbow,458.0,-20.0,10.0))
+    s.oval("$side elbow",ENAMEL_YELLOW,elbow,458.0,-20.0,23.0,23.0,23.0)
+    spindle(mut s,"$side elbow pin",ROBO_BRASS,knot(elbow,458.0,-20.0,13.0),knot(elbow+sign*24.0,458.0,-20.0,13.0))
+    robo_hand(mut s,sign,side)
+}
+
+priv fn robo_leg(mut s: Scene, sign: f32, side: str) {
+    let x=378.0+sign*96.0
+    let k=376.0+sign*110.0
+    let foot=377.0+sign*102.0
+    spindle(mut s,"$side hip bracket",ROBO_STEEL,knot(x-sign*16.0,490.0,-4.0,29.0),knot(x+sign*6.0,507.0,0.0,26.0))
+    s.oval("$side hip",ENAMEL_YELLOW,x+sign*6.0,511.0,0.0,19.0,19.0,19.0)
+    spindle(mut s,"$side femur",ENAMEL_YELLOW,knot(x+sign*6.0,511.0,0.0,7.0),knot(k,601.0,20.0,9.0))
+    s.oval("$side knee",ENAMEL_YELLOW,k,601.0,20.0,18.0,18.0,18.0)
+    spindle(mut s,"$side knee pin",ROBO_BRASS,knot(k,601.0,20.0,11.0),knot(k+sign*19.0,601.0,20.0,11.0))
+    s.loft("$side greave",ENAMEL_YELLOW,[
+        row(k,611.0,20.0,10.0,11.0),row(k,614.0,20.0,15.0,16.0),row(k,627.0,18.0,28.0,29.0),
+        row(k,633.0,17.0,31.0,32.0),row(foot,680.0,11.0,44.0,45.0),row(foot,689.0,10.0,45.0,46.0),
+        row(foot,696.0,10.0,41.0,42.0),row(foot,701.0,10.0,34.0,35.0),row(foot,703.0,10.0,16.0,17.0)])
+    spindle(mut s,"$side ankle",ROBO_BRASS,knot(foot,696.0,10.0,23.0),knot(foot,724.0,10.0,23.0))
+    machined(mut s,"$side toe",ROBO_STEEL,[
+        row(foot,703.0,53.0,19.0,24.0),row(foot,706.0,53.0,27.0,32.0),
+        row(foot,719.0,42.0,38.0,69.0),row(foot,724.0,40.0,40.0,75.0),row(foot,739.0,40.0,40.0,76.0),row(foot,741.0,40.0,38.0,74.0)])
+    machined(mut s,"$side sole",ROBO_RIM,[
+        row(foot,737.0,40.0,39.0,75.0),row(foot,739.0,40.0,41.0,77.0),
+        row(foot,744.0,40.0,41.0,77.0),row(foot,745.0,40.0,38.0,74.0)])
+}
+
+pub fn studio_robot(pic: image.Image) -> Scene {
+    let s=canvas(pic,1.35)
+    if pic.w!=768 || pic.h!=768 {return move s}
+    robo_dome(mut s)
+    spindle(mut s,"Neck pivot",ENAMEL_YELLOW,knot(378.0,279.0,0.0,25.0),knot(378.0,316.0,0.0,31.0))
+    spindle(mut s,"Neck gasket",ROBO_SEAL,knot(378.0,300.0,0.0,29.0),knot(378.0,305.0,0.0,29.0))
+    s.loft("Chassis",ENAMEL_YELLOW,[
+        row(378.0,304.0,0.0,23.0,24.0),row(378.0,309.0,0.0,47.0,48.0),row(378.0,324.0,0.0,69.0,70.0),
+        row(378.0,334.0,0.0,74.0,75.0),row(378.0,371.0,0.0,81.0,82.0),row(378.0,462.0,0.0,87.0,88.0),
+        row(378.0,483.0,0.0,95.0,96.0),row(378.0,499.0,0.0,101.0,102.0),row(378.0,509.0,0.0,99.0,100.0),
+        row(378.0,522.0,0.0,87.0,88.0),row(378.0,530.0,0.0,64.0,65.0),row(378.0,532.0,0.0,34.0,35.0)])
+    robo_belt(mut s,"Waist",378.0,501.0,106.0,107.0,6.0,10)
+    robo_arm(mut s,-1.0,"Right")
+    robo_arm(mut s,1.0,"Left")
+    robo_leg(mut s,-1.0,"Right")
+    robo_leg(mut s,1.0,"Left")
+    for p in mut s.parts {
+        p.roughness=0.45
+        p.metal=0.20
+        if p.color==ROBO_STEEL || p.color==ROBO_RIM {
+            p.roughness=0.32
+            p.metal=0.61
+        }
+        if p.color==0x2b303a {
+            p.roughness=0.16
+            p.metal=0.34
+        }
+    }
+    move s
+}

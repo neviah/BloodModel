@@ -101,6 +101,26 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
             if spans[i].split || (w-cap_width).abs()>0.13*cap_width {break}
         }
     }
+    let left_arm:Vec<Vec<f32>> = []
+    let right_arm:Vec<Vec<f32>> = []
+    let top_y=spans[0].y
+    let widest=0
+    for i in 1..(n/2) {
+        if spans[i].r-spans[i].l>spans[widest].r-spans[widest].l {widest=i}
+    }
+    if spans[widest].r-spans[widest].l>0.70*h && h>96.0 {
+        left_arm=reach_arm(g,mid,top_y,h,spans[widest].l)
+        right_arm=reach_arm(g,mid,top_y,h,spans[widest].r)
+    }
+    let extended=!left_arm.is_empty() && !right_arm.is_empty()
+    if extended {
+        for i in (n/8)..std.num.min(hip-2,n/3) {
+            if spans[i].r-spans[i].l>0.31*h {
+                neck=i-1
+                break
+            }
+        }
+    }
     // Pronounced head-to-neck transition, including flanking hair.
     let head:Vec<Vec<f32>> = []
     let top:Vec<Vec<f32>> = []
@@ -129,6 +149,14 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         first<neck+n/4 && spans[last+1].r-spans[last+1].l<0.85*(spans[last].r-spans[last].l)
     let crown:u64=0
     while crown<neck && spans[crown].split {crown+=1}
+    // One clipped row at the crown is often a hair parting. Preserve the
+    // height of that row instead of making an isolated ear or losing it.
+    if extended && crown==1 && spans[0].r-spans[0].l<0.12*h {
+        spans[0].a=spans[0].l
+        spans[0].b=spans[0].r
+        spans[0].split=false
+        crown=0
+    }
     if crown+1>=neck {return .None}
     let skull=spans[neck].y-spans[crown].y
     let radius=std.num.min(skull*0.59,h*0.22)
@@ -148,7 +176,11 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         let q=(i+1-neck).to_f32()/(hem-neck+1).to_f32()
         let span=chest*(0.87+0.13*q)
         let dome=std.f32.sqrt(0.40+2.4*q*(1.0-q))
-        if spread && i>=first && i<=last {
+        if extended && !a.split && a.b-a.a<0.26*h {
+            cross_row(mut body,a.y,a.a,a.b,h*0.102,0.0)
+        } else if extended {
+            cross_row(mut body,a.y,mid-0.094*h,mid+0.094*h,h*0.082,0.0)
+        } else if spread && i>=first && i<=last {
             cross_row(mut body,a.y,a.a,a.b,h*0.125,0.0)
         } else if spread && i>last {
             cross_row(mut body,a.y,a.l,a.r,h*0.125,0.0)
@@ -171,6 +203,7 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
             if side==0 {cross_row(mut top,a.y,a.l,a.a,h*0.05,0.0)}
             else {cross_row(mut top,a.y,a.b,a.r,h*0.05,0.0)}
         }
+        if top.len()==1 && extended {top=[]}
         if !top.is_empty() {
             let width=top[top.len()-1][3]*2.0
             for i in crown..(crown+1+(neck-crown)/3) {
@@ -180,6 +213,10 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
             }
         }
         inferred_piece(mut design,pic,"Ear$suffix",top)
+        if extended {
+            if side==0 {reach_pieces(mut design,pic,left_arm,suffix)}
+            else {reach_pieces(mut design,pic,right_arm,suffix)}
+        } else {
         let strand:Vec<Vec<f32>> = []
         let trailing:Vec<Vec<f32>> = []
         let start=neck-(neck-crown)/4
@@ -247,6 +284,7 @@ priv fn interpret(pic:image.Image,g:Grid,figure:bool) -> Option<Recipe> {
         inferred_piece(mut design,pic,"Scarf tail$suffix",trailing)
         inferred_piece(mut design,pic,"Sleeve$suffix",arms)
         inferred_piece(mut design,pic,"Hand$suffix",hands)
+        }
         let boot=hip+(n-hip)*2/3
         let bottom=spans[n-1]
         let seam=n-1

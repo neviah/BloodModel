@@ -46,8 +46,8 @@ pub fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
     }
     let columns: u64 = match part.kind {
         "oval" => 6,
-        "loft" => 5,
-        "sweep" => 4,
+        "loft" | "machined" | "tailored" => 5,
+        "sweep" | "spindle" => 4,
         _ => return false,
     }
     for i in 0..n {
@@ -71,11 +71,16 @@ pub fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
     } else if columns == 5 {
         let rows: Vec<Row> = []
         for r in part.rows { rows.push(row(r[0], r[1], r[2], r[3], r[4])) }
-        s.loft(part.name, color, rows)
+        if part.kind=="machined" {machined(mut s,part.name,color,rows)}
+        else if part.kind=="tailored" {tailored(mut s,part.name,color,rows,0.0)}
+        else {s.loft(part.name, color, rows)}
     } else {
         let path: Vec<math.Vec4> = []
         for r in part.rows { path.push(knot(r[0], r[1], r[2], r[3])) }
-        s.sweep(part.name, color, path)
+        if part.kind=="spindle" {
+            if n!=2 {return false}
+            spindle(mut s,part.name,color,path[0],path[1])
+        } else {s.sweep(part.name, color,path)}
     }
     true
 }

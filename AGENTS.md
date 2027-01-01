@@ -1,12 +1,16 @@
 # BloodModel agent guide
 
-For v0.8.0 read [FIELD.md](FIELD.md) and [PACK.md](PACK.md). Check inferred rigid sections, wrist positions and loads against the supplied views. Inspect shoulder connections and hand clearance before rigging. The current Rowan example is rowan-relief.
+For detailed builds, read [CONSTRUCTION.md](CONSTRUCTION.md). Identify the actual components before choosing a construction method. Treat inference as a draft. Use editable geometry for features that must survive rotation. Inspect `-Review` color, clay and opposite three-quarter sheets before delivery. Rebuild warped sections or disconnected details even if their silhouettes score highly. Never use a humanoid clothing heuristic to finish a mechanical subject.
+
+For v0.9.0 consult [AUTHORED.md](AUTHORED.md), [AUTO_FACE.md](AUTO_FACE.md) and [DRESS.md](DRESS.md). Check arm thickness, hand depth, facial marks and hidden thigh placement before delivering an inferred model.
+
+For the development build after v0.7.0 read [FIELD.md](FIELD.md) and [PACK.md](PACK.md). Check inferred rigid sections, wrist positions and loads against the supplied views. Inspect shoulder connections and hand clearance before rigging. The current Rowan example is rowan-relief.
 
 When the user supplies just a picture in this project, treat it as a request for a detailed static 3D model. Use the user’s actual subject and return a GLB, an inspected four-view PNG, editable source and the rebuild command. Do the measurement, coding, export and review yourself. Honor any more specific request. Keep the inputs private and create files only inside this folder. The engine works offline.
 
 ## Development tools
 
-For work in v0.8.0, consult [PROFILE_POSE.md](PROFILE_POSE.md), [PORTRAIT.md](PORTRAIT.md) and [SENSING.md](SENSING.md). Check inferred hair and wing hypotheses visually. Preserve unmodified user inputs and keep comparison material private.
+For work after v0.5.0, consult [PROFILE_POSE.md](PROFILE_POSE.md), [PORTRAIT.md](PORTRAIT.md) and [SENSING.md](SENSING.md). Check inferred hair and wing hypotheses visually. Preserve unmodified user inputs and keep comparison material private.
 
 Read [STUDIO.md](STUDIO.md) for estimated rear geometry, left-facing creature profiles, terrain clips, vertex cloth, material rendering and automatic geometry switching. Use `-Infer figure -Complete` for front-facing humanoid drafts and `-Infer creature` only for an isolated left-facing side view. Inspect inferred landmarks and the unseen side. Keep unbatched editable parts. A profile score measures only the supplied side. Run `node tools/verify_studio.mjs generated/lumi-next.glb` on the authored terrain and cloth example.
 

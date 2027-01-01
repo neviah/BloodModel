@@ -1,0 +1,71 @@
+namespace bloodmodel
+
+// Turn a tapered shaft with two small fillets at each edge. End sections
+// are inset to hold the end-face normals independent of the barrel.
+pub fn spindle(mut s: Scene, name: str, color: u32, a: math.Vec4, b: math.Vec4) {
+    let p=Part {name:name.clone(), color}
+    let start=s.point(a.x,a.y,a.z)
+    let end=s.point(b.x,b.y,b.z)
+    let d=end.sub(start)
+    let axis=d.normalize_or_zero()
+    let up=if axis.y.abs()>0.95 {math.Vec3.X} else {math.Vec3.Y}
+    let u=axis.cross(up).normalize_or_zero()
+    let v=axis.cross(u)
+    let t=[0.0f32,0.0,0.026,0.08,0.92,0.974,1.0,1.0]
+    let edge=[0.83f32,0.93,0.986,1.0,1.0,0.986,0.93,0.83]
+    for i in 0..t.len() {
+        let r=(a.w+(b.w-a.w)*t[i])*s.scale*edge[i]
+        p.ring(start.add(d.scale(t[i])),u.scale(r),v.scale(r),32)
+    }
+    p.close(start,end,32)
+    s.parts.push(move p)
+}
+
+// Soft rectangular section. A ring retains more curvature at the corners
+// than at the middle of each side.
+pub fn machined(mut s: Scene, name: str, tint: u32, rows: Vec<Row>) {
+    s.loft(name,tint,rows)
+    let n=s.parts.len()-1
+    for j in 0..rows.len() {
+        let r=rows[j]
+        let center=s.point(r.x,r.y,r.z)
+        for i in 0..40 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*i.to_f32()/40.0)
+            let corner=(sn*sn*sn*sn+cs*cs*cs*cs).sqrt().sqrt()
+            let k=j*40+i
+            s.parts[n].points[k]=center.add(s.parts[n].points[k].sub(center).scale(1.0/corner))
+        }
+    }
+}
+
+// Top-to-bottom or shoulder-to-fingertip sections. Local X is distance
+// along the arm for the latter. Smooth between measured sections.
+pub fn tailored(mut s: Scene, name: str, tint: u32, rows: Vec<Row>, arm: f32) {
+    let rings: Vec<Row> = []
+    let last = rows.len() - 1
+    for i in 0..last {
+        let a = rows[if i == 0 { 0 } else { i - 1 }]
+        let b = rows[i]
+        let c = rows[i+1]
+        let d = rows[std.num.min(i+2,last)]
+        for j in 0..4 {
+            let t = j.to_f32()*0.25
+            rings.push(row(curve_value(a.x,b.x,c.x,d.x,t),curve_value(a.y,b.y,c.y,d.y,t),
+                curve_value(a.z,b.z,c.z,d.z,t),curve_value(a.rx,b.rx,c.rx,d.rx,t),curve_value(a.rz,b.rz,c.rz,d.rz,t)))
+        }
+    }
+    rings.push(rows[last])
+    if arm == 0.0 {
+        s.loft(name,tint,rings)
+    } else {
+        let p = Part { name: name.clone(), color: tint }
+        for r in rings {
+            p.ring(s.point(s.width*0.5+arm*r.x,r.y,r.z),math.Vec3.Y.scale(arm*r.rx*s.scale),math.Vec3.Z.scale(r.rz*s.scale),32)
+        }
+        let a = rows[0]
+        let b = rows[last]
+        p.close(s.point(s.width*0.5+arm*a.x,a.y,a.z),s.point(s.width*0.5+arm*b.x,b.y,b.z),32)
+        s.parts.push(move p)
+    }
+}
+

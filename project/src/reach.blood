@@ -1,0 +1,135 @@
+namespace bloodmodel
+
+// In a T or shallow A pose horizontal sections cross both arms at once.
+// Trace the longest foreground interval in each vertical slice instead.
+// Keep the world-space winding consistent when walking towards the left.
+priv fn reach_arm(g:Grid,mid:f32,top:f32,h:f32,end:f32) -> Vec<Vec<f32>> {
+    let sign=if end<mid {-1.0f32} else {1.0f32}
+    let reach=(end-mid).abs()
+    if reach<h*0.32 || reach>h*0.72 {return []}
+    let out:Vec<Vec<f32>> = []
+    let near=0.079*h
+    let y0=std.num.max(1,((top+0.105*h)/g.step).to_u64())
+    let y1=std.num.min(g.h-1,((top+0.573*h)/g.step).to_u64()+1)
+    for j in 0..=52 {
+        let d=near+(reach-near-g.step)*j.to_f32()/52.0
+        let x=mid+sign*d
+        let col=std.num.min(g.w-2,(x/g.step).to_u64()+1)
+        let y=y0
+        let a:u64=0
+        let b:u64=0
+        while y<y1 {
+            if !g.mask[y*g.w+col] {y+=1;continue}
+            let start=y
+            while y<y1 && g.mask[y*g.w+col] {y+=1}
+            if y-start>b-a {a=start;b=y}
+        }
+        if b==a {
+            if j>49 {break}
+            return []
+        }
+        let cy=((a+b).to_f32()*0.5-1.0)*g.step
+        let r=(b-a).to_f32()*0.5*g.step
+        if j>=12 && (r>0.082*h || cy>top+0.535*h) {return []}
+        out.push([x,cy,std.num.max(g.step*0.55,std.num.min(r,h*0.061))])
+    }
+    // Under the shoulder, the vertical run may include hair and chest.
+    // Continue the centerline of the first clean sleeve inward.
+    for j in 0..12 {
+        let target=out[12][1]+(out[12][1]-out[17][1])*(12-j).to_f32()/5.0
+        let blend=j.to_f32()/12.0
+        if (out[j][1]-target).abs()>0.04*h || out[j][2]>=0.06*h {
+            out[j][1]=target
+            out[j][2]=out[12][2]*(1.0+0.18*(1.0-blend))
+        }
+    }
+    for i in 1..out.len() {
+        if (out[i][1]-out[i-1][1]).abs()>h*0.045 {return []}
+    }
+    move out
+}
+
+// Separate the forearm from the torso in depth. When the near wrist
+// protrudes in profile, move the tips forward before shared fitting so
+// the torso is not stretched into the outline of the hand.
+priv fn bend_reach(mut recipe:Recipe,shots:Vec<Shot>) {
+    let top=recipe.height.to_f32()
+    let floor=0.0f32
+    let arms=false
+    for p in recipe.parts {
+        if p.name=="Head" {top=p.rows[0][1]}
+        if p.name=="Hand" && p.kind=="rings" {arms=true}
+        if p.name.starts_with("Boot") {floor=std.num.max(floor,p.rows[p.rows.len()-1][1])}
+    }
+    if !arms || floor<=top {return}
+    let h=floor-top
+    for side in 0..2 {
+        let suffix=if side==0 {""} else {" 2"}
+        let shoulder=0.0f32
+        let tip=0.0f32
+        let y=0.0f32
+        for p in recipe.parts {
+            if p.name=="Sleeve$suffix" {shoulder=p.rows[0][0]}
+            if p.name=="Hand$suffix" && p.kind=="rings" {
+                let last=p.rows[p.rows.len()-1]
+                tip=last[0]
+                y=(last[1]+last[37])*0.5
+            }
+        }
+        if (tip-shoulder).abs()<0.2*h {continue}
+        let level=(y-top)/h
+        // Nearly level hands stay close to the shoulder plane. A small
+        // forward bias reflects the palm rather than the wrist center.
+        let depth=if level<0.34 {0.006*h} else {0.018*h}
+        if level>0.34 && shots.len()>1 && shots[1].cam.axis==1 {
+            let g=shots[1].grid
+            let b=extent(g.mask,g.w)
+            let span=(b[3]-b[1]).to_f32()
+            let row=std.num.min(b[3]-2,b[1]+(level*span).to_u64())
+            let core=edges(g.mask,g.w,std.num.min(b[3]-1,row+(0.045*span).to_u64()))
+            let near=core.x
+            let pad=(0.04*span).to_u64()
+            for j in (std.num.max(row,pad)-pad)..row {
+                let interval=edges(g.mask,g.w,j)
+                if interval.y>1.0 {near=std.num.min(near,interval.x-interval.y*0.5)}
+            }
+            if core.y>2.0 && core.x-near>core.y*0.62 {
+                depth=h*std.num.min(0.165,(core.x-near)/span-0.010)
+            }
+        }
+        for p in mut recipe.parts {
+            if p.kind!="rings" || !(p.name=="Sleeve$suffix" || p.name=="Hand$suffix") {continue}
+            for r in mut p.rows {
+                let t=(r[0]-shoulder)/(tip-shoulder)
+                let shift=depth*smooth_unit((t-0.36)/0.64)
+                for k in 0..(r.len()/3) {r[k*3+2]+=shift}
+            }
+        }
+    }
+}
+
+priv fn reach_pieces(mut design:Recipe,pic:image.Image,trace:Vec<Vec<f32>>,suffix:str) {
+    let cut=trace.len()*4/5
+    for hand in [false,true] {
+        let start=if hand {cut} else {0}
+        let stop=if hand {trace.len()} else {cut+1}
+        let rings:Vec<Vec<f32>> = []
+        let paint:Vec<Vec<f32>> = []
+        let sign=if trace[1][0]>trace[0][0] {-1.0f32} else {1.0f32}
+        for i in start..stop {
+            let p=trace[i]
+            let r=p[2]
+            let ring:Vec<f32> = []
+            for k in 0..24 {
+                let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/24.0)
+                ring.push(p[0])
+                ring.push(p[1]+r*cs)
+                ring.push(sign*r*sn*0.93)
+            }
+            rings.push(move ring)
+            paint.push([p[0],p[1],0.0,r,r])
+        }
+        let name=if hand {"Hand$suffix"} else {"Sleeve$suffix"}
+        design.parts.push(Piece {name:name.clone(),kind:"rings",paint:section_paint(pic,paint),rows:move rings})
+    }
+}

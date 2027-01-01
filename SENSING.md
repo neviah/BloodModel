@@ -1,5 +1,13 @@
 # Live terrain and garment contacts
 
+## Profiling a walking garment after v0.8.0
+
+The development solver stores swept bounds for each kinematic body capsule once per tick. It checks the latest point position against those bounds after each correction. The continuous pass also checks the previous position. Each hierarchy traversal caches the query box and compares vertical separation first. The structural edges, triangle tests and five constraint passes remain in use. The WebAssembly and DLL interfaces are unchanged.
+
+Run `node tools/verify_cloth_speed.mjs path/to/v080/bloodlive.wasm` from the root with a separate copy of the previous release. The script moves Ridge through the Walk clip at simulated 60 Hz, changing wind direction during the run. It compares every cloth coordinate with the baseline and verifies that pins stay fixed. Timings alternate execution order, discard ten warm-up updates, then report the median and 95th percentile of sixty updates. The optional `--budget` switch fails if more than three of the measured updates exceed 16.67 ms. Skin target preparation is included. Rendering, mesh upload, other animation and the rest of the frame cost extra time.
+
+## Building a viewer
+
 Build the development runtime with `.\bloodmodel.cmd -BuildLive -BuildNative` or use its matching prebuilt WASM. The v0.5.0 release viewer contains the earlier solver. Build a new local page and test the compiled code with Node 24.
 
 ```powershell
@@ -27,7 +35,7 @@ The [fabric solver](live/src/fabric.blood) sweeps structural garment edges again
 
 When `bm_fabric_tree` is exported, reserve exactly `13824 + 14 * links + 7 * caps` scratch floats after the face triples. Include bending links in this count. The last native `bm_fabric` argument accepts 1 to reset, 0 to advance or 2 plus the frame number to advance. Both advance modes use the full tree with this layout. The v0.6.0 layout with `max(13824, 4096 + links)` floats retains its rotating 260-link interactive budget and exhaustive mode 0. Rebuild older viewer pages to enable the tree.
 
-BloodModel v0.8.0 also checks moving cloth faces against pinned points. Before the edge pass, Blood reuses the same memory for a second tree of swept point bounds. Each triangle queries only the branches its movement can reach. This avoids expanding every triangle search by the fastest point in the garment. The solver runs a final body contact pass so edge corrections are less likely to leave a vertex inside a moving limb. The ABI and scratch size are unchanged. Sparse custom topology with fewer than `14 * points + 6` scratch floats retains the older point grid, which skips pinned points.
+The development build also checks moving cloth faces against pinned points. Before the edge pass, Blood reuses the same memory for a second tree of swept point bounds. Each triangle queries only the branches its movement can reach. This avoids expanding every triangle search by the fastest point in the garment. The solver runs a final body contact pass so edge corrections are less likely to leave a vertex inside a moving limb. The ABI and scratch size are unchanged. Sparse custom topology with fewer than `14 * points + 6` scratch floats retains the older point grid, which skips pinned points.
 
 Run `node tools/verify_drape.mjs path/to/v070/bloodlive.wasm` to reproduce the comparison. A free triangle moves through a fixed pin in one tick. The test measures signed separation at its center and checks that the pin stays fixed. The timing run uses the same Ridge pose, topology, wind and time sequence in both builds. It alternates evaluation order, discards five warm-up ticks and reports the median of 30 updates per build. The measurement excludes rendering.
 

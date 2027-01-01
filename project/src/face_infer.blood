@@ -1,0 +1,116 @@
+namespace bloodmodel
+
+// Use luminance differences rather than a fixed complexion. Transparent
+// pixels cannot provide evidence for a dark marking.
+priv fn face_value(pic:image.Image,x:f32,y:f32) -> f32 {
+    if x<0.0 || y<0.0 || x>=pic.w.to_f32() || y>=pic.h.to_f32() {return 255.0}
+    let k=(y.to_u64()*pic.w.to_u64()+x.to_u64())*4
+    if pic.pixels[k+3]<128 {return 255.0}
+    pic.pixels[k].to_f32()*0.299+pic.pixels[k+1].to_f32()*0.587+pic.pixels[k+2].to_f32()*0.114
+}
+
+// Require bilateral dark details with a clear bridge and lighter cheeks,
+// followed by a distinct central mouth. Coordinates in image pixels.
+priv fn face_marks(pic:image.Image,cx:f32,top:f32,h:f32,r:f32) -> Vec<f32> {
+    let score=32.0f32
+    let pair:Vec<f32> = []
+    for j in 39..=71 {
+        let y=top+h*j.to_f32()*0.01
+        let bridge=face_value(pic,cx,y)
+        for k in 11..=25 {
+            let d=r*k.to_f32()*0.02
+            let weak=255.0f32
+            for sign in [-1.0f32,1.0] {
+                let x=cx+sign*d
+                let dark=0.0f32
+                let cheek=0.0f32
+                for u in [-0.05f32,0.0,0.05] {
+                    let q=x+u*r
+                    dark+=face_value(pic,q,y)+face_value(pic,q,y+0.014*h)
+                    cheek+=face_value(pic,q,y+0.10*h)
+                }
+                weak=std.num.min(weak,std.num.min(bridge,cheek/3.0)-dark/6.0)
+            }
+            let strength=weak-28.0*(d/r-0.36).abs()
+            if strength>score {score=strength;pair=[y,d]}
+        }
+    }
+    if pair.is_empty() {return []}
+    let lip=13.0f32
+    let mouth=0.0f32
+    for j in 61..=89 {
+        let y=top+h*j.to_f32()*0.01
+        if y-pair[0]<0.135*h || y-pair[0]>0.36*h {continue}
+        let above=0.0f32
+        let below=0.0f32
+        let mark=0.0f32
+        for u in [-0.05f32,0.0,0.05] {
+            let x=cx+u*r
+            above+=face_value(pic,x,y-h*0.041)
+            below+=face_value(pic,x,y+h*0.041)
+            mark+=face_value(pic,x,y)
+        }
+        let value=(std.num.min(above,below)-mark)/3.0
+        if value>lip {lip=value;mouth=y}
+    }
+    if mouth==0.0 {return []}
+    [cx,pair[0],pair[1],mouth]
+}
+
+// Preserve the original outline and posterior sections. Densify only
+// confirmed heads and model a continuous surface in the recipe's rings.
+priv fn infer_face(mut design:Recipe,pic:image.Image) {
+    for id in 0..design.parts.len() {
+        if design.parts[id].name!="Head" || design.parts[id].kind!="section" {continue}
+        let p=design.parts[id].clone()
+        let n=p.rows.len()
+        if n<7 {return}
+        let top=p.rows[0][1]
+        let h=p.rows[n-1][1]-top
+        let cx=p.rows[n/2][0]
+        let radius=p.rows[n/2][3]
+        if h<54.0 || radius<h*0.22 || radius>h*0.68 {return}
+        let mark=face_marks(pic,cx,top,h,radius)
+        if mark.is_empty() {return}
+        let span=mark[3]-mark[1]
+        let out:Vec<Vec<f32>> = []
+        let steps=std.num.min(6,126/(n-1))
+        for j in 0..=((n-1)*steps) {
+            let i=std.num.min(n-2,j/steps)
+            let t=(j-i*steps).to_f32()/steps.to_f32()
+            let a=p.rows[i]
+            let b=p.rows[i+1]
+            let row:Vec<f32> = []
+            for k in 0..6 {row.push(a[k]+t*(b[k]-a[k]))}
+            let y=row[1]
+            let dy=(y-mark[1])/span
+            let ring:Vec<f32> = []
+            for k in 0..120 {
+                let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/120.0)
+                let x=row[0]+cs*row[3]
+                let z=row[2]+sn*(if sn>0.0 {row[4]} else {row[5]})
+                if sn>0.0 {
+                    let u=(x-cx)/mark[2]
+                    let orbit=u.abs()-1.0
+                    let relief=0.0f32
+                    relief-=0.076*facial_field(orbit,dy,0.94,0.40)
+                    relief+=0.036*facial_field(orbit,dy+0.23,1.05,0.29)
+                    relief+=0.050*facial_field(orbit-0.12,dy-0.39,1.02,0.50)
+                    relief+=0.097*facial_field(u,dy-0.24,0.51,0.90)
+                    relief+=0.139*facial_field(u,dy-0.63,0.54,0.33)
+                    relief+=0.039*facial_field(u,dy-0.95,0.93,0.22)
+                    relief-=0.016*facial_field(u,dy-1.0,0.65,0.080)
+                    relief+=0.050*facial_field(u,dy-1.33,1.20,0.42)
+                    z+=relief*std.num.min(radius,span*1.7)*smooth_unit(sn*2.0)
+                }
+                ring.push(x)
+                ring.push(y)
+                ring.push(z)
+            }
+            out.push(move ring)
+        }
+        design.parts[id].kind="rings"
+        design.parts[id].rows=move out
+        return
+    }
+}

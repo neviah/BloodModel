@@ -173,6 +173,7 @@ priv fn finish_back(mut design:Recipe,pic:image.Image) {
         design.parts[id]=move part
     }
     for p in additions {design.parts.push(p.clone())}
+    if !rigid {dress_layers(mut design,pic)}
 }
 
 priv fn straight_sole(rows:Vec<Vec<f32>>) -> bool {

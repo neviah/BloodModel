@@ -8,6 +8,12 @@
 
 [Original drawing](references/lumi.png) · [Download Lumi](examples/lumi-studio.glb) · [Textured GLB](examples/lumi-baked.glb) · [Editable design](designs/lumi-studio.mjs)
 
+## New in v0.9.0
+
+This release adds [subject-specific construction and visual review](CONSTRUCTION.md). Earlier silhouette tables are historical measurements from before the fitting changes.
+
+Try [artist-created character tests](AUTHORED.md), [automatic facial relief](AUTO_FACE.md), [hidden legs and robes](DRESS.md) and [the faster cloth viewer](examples/ridge-flux.live.html). Extract the entire Windows ZIP to keep the executable and its runtime together.
+
 ## New in v0.8.0
 
 See [the seven-character tests](FIELD.md), [visible pack reconstruction](PACK.md), [Rowan's facial detail](examples/rowan-relief.studio.png) and [the cloth demo](examples/ridge-drape.live.html). Use the matching v0.8.0 runtime and executable. Earlier demos retain their original embedded runtimes.
@@ -20,11 +26,11 @@ Try [coat reconstruction](GEOMETRY_NEXT.md), [the new Rowan portrait](examples/r
 
 [Open the terrain demo](examples/ridge.live.html) · [Download Rowan](examples/rowan.glb) · [Inspect the portrait render](examples/rowan.studio.png) · [Inspect a single-view draft](examples/geo-hair1.png)
 
-Try [hidden hair and silhouette-based creature poses](PROFILE_POSE.md), [the Rowan portrait and strand groom](PORTRAIT.md), [live terrain and cloth edges](SENSING.md) and the [matched comparison protocol](MATCHED.md). Use the v0.8.0 binary and runtime together. Rebuild viewers to pick up the new WebAssembly module.
+Try [hidden hair and silhouette-based creature poses](PROFILE_POSE.md), [the Rowan portrait and strand groom](PORTRAIT.md), [live terrain and cloth edges](SENSING.md) and the [matched comparison protocol](MATCHED.md). Use the development binary and runtime together. Rebuild viewers to pick up the new WebAssembly module.
 
 ## New in v0.5.0
 
-The [studio guide](STUDIO.md) covers front-only depth estimates, creature profiles, material rendering, mesh cloth, terrain walking, batching and automatic geometry levels. Try [Lumi on a trail](examples/lumi-next.live.html), [Pip in motion](examples/pip-next.live.html) and the [eight-character comparison](examples/comparison-studio.html) in the v0.8.0 ZIP. Open the extracted HTML locally.
+The [studio guide](STUDIO.md) covers front-only depth estimates, creature profiles, material rendering, mesh cloth, terrain walking, batching and automatic geometry levels. Try [Lumi on a trail](examples/lumi-next.live.html), [Pip in motion](examples/pip-next.live.html) and the [eight-character comparison](examples/comparison-studio.html) in the development ZIP. Open the extracted HTML locally.
 
 ![Lumi walking on the test trail in BloodModel](examples/trail-preview.png)
 

@@ -128,7 +128,7 @@ function animationStats({g,read}) {
 }
 
 // Evaluate the active scene at the default pose (no animation sampled).
-function prepare(model, view) {
+function prepare(model, view, maps) {
   const {g,read}=model;
   const yaw=Number.isFinite(view)?view:0,cs=Math.cos(yaw),sn=Math.sin(yaw);
   const world=new Map(), primitives=[], joints=new Set(), warnings=new Set();
@@ -170,7 +170,11 @@ function prepare(model, view) {
       check(corners%3===0 && (vertices+=count)<=3e6 && (triangles+=corners/3)<=5e6,'Scene outside benchmark limits');
       const mat=g.materials?.[p.material], pbr=mat?.pbrMetallicRoughness;
       const factor=pbr?.baseColorFactor??[1,1,1,1];
-      if(pbr?.baseColorTexture) warnings.add('Base color textures omitted. RGB score is incomplete.');
+      const tex=pbr?.baseColorTexture;
+      const bitmap=maps?.get(tex?.index);
+      const uv=bitmap?read(attrs['TEXCOORD_'+(tex.texCoord??0)],'VEC2'):null;
+      if(uv)check(uv.length===2*count,'Invalid texture coordinates');
+      if(tex&&!bitmap) warnings.add('Base color textures omitted. RGB score is incomplete.');
       if(mat?.alphaMode && mat.alphaMode!=='OPAQUE')
         warnings.add('Blended or masked triangles rendered opaque. Coverage may be overstated.');
       if(mat?.extensions) warnings.add('Material extensions omitted.');
@@ -213,7 +217,7 @@ function prepare(model, view) {
         for(let c=0;c<3;c++) v[o+3+c]=factor[c]*(color?color[k*size+c]:1);
       }
       check(v.every(Number.isFinite),'Invalid projected vertices');
-      primitives.push({v,indices,corners});
+      primitives.push({v,indices,corners,uv,bitmap});
     }
   }
   const span=Math.max(maxX-minX,maxY-minY);
@@ -231,11 +235,12 @@ const srgb=Float64Array.from({length:4097},(_,i)=>{
   const c=i/4096;
   return 255*(c<0.0031308?12.92*c:1.055*c**(1/2.4)-0.055);
 });
+const linear=Float64Array.from({length:256},(_,n)=>n<=10?n/3294.6:((n/255+.055)/1.055)**2.4);
 function raster(primitives) {
   const depth=new Float64Array(width*width).fill(-Infinity);
   const rgba=new Uint8ClampedArray(width*width*4);
   let work=0;
-  for(const {v,indices,corners} of primitives) {
+  for(const {v,indices,corners,uv,bitmap} of primitives) {
     for(let i=0;i<corners;i+=3) {
       const a=6*(indices?indices[i]:i), b=6*(indices?indices[i+1]:i+1), c=6*(indices?indices[i+2]:i+2);
       const x=v[a], y=v[a+1], ux=v[b]-x, uy=v[b+1]-y, vx=v[c]-x, vy=v[c+1]-y;
@@ -250,9 +255,15 @@ function raster(primitives) {
         if(p< -1e-9||q< -1e-9||r< -1e-9) continue;
         const j=width*row+col, z=p*v[a+2]+q*v[b+2]+r*v[c+2];
         if(z<=depth[j]) continue;
+        let offset=0;
+        if(uv){
+          const u=p*uv[a/3]+q*uv[b/3]+r*uv[c/3];
+          const t=p*uv[a/3+1]+q*uv[b/3+1]+r*uv[c/3+1];
+          offset=4*(Math.floor((t-Math.floor(t))*bitmap.h)*bitmap.w+Math.floor((u-Math.floor(u))*bitmap.w));
+        }
         depth[j]=z;
         for(let h=0;h<3;h++) {
-          const color=p*v[a+3+h]+q*v[b+3+h]+r*v[c+3+h];
+          const color=(p*v[a+3+h]+q*v[b+3+h]+r*v[c+3+h])*(uv?linear[bitmap.data[offset+h]]:1);
           rgba[4*j+h]=srgb[Math.min(4096,Math.max(0,Math.round(color*4096)))];
         }
         rgba[4*j+3]=255;
@@ -262,8 +273,8 @@ function raster(primitives) {
   return rgba;
 }
 
-export function renderCandidate(data,view,timed=true) {
-  const {primitives,stats}=prepare(glb(data),view);
+export function renderCandidate(data,view,timed=true,maps=null) {
+  const {primitives,stats}=prepare(glb(data),view,maps);
   if (!timed) return {image:png(width,width,raster(primitives)),stats};
   for(let i=0;i<warmup;i++) raster(primitives);
   const ms=[];

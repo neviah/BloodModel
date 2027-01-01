@@ -139,6 +139,14 @@ priv fn intersects(a:[f32],i:u64,j:u64) -> bool {
     a[i+2]<=a[j+5] && a[j+2]<=a[i+5]
 }
 
+// Cache the query box in scalar locals throughout one hierarchy walk.
+// Start on the vertical axis to prune rows of a hanging garment early.
+priv fn query_box(a:[f32],l:Delta,r:Delta,j:u64) -> bool {
+    l.y<=a[j+4] && r.y>=a[j+1] &&
+    l.x<=a[j+3] && r.x>=a[j] &&
+    l.z<=a[j+5] && r.z>=a[j+2]
+}
+
 priv fn refit_boxes(mut a:[f32],table:u64,count:u64) {
     let node=count
     while node>1 {
@@ -170,9 +178,11 @@ priv fn tree_faces(mut a:[f32],n:u64,first:u64,faces:u64,table:u64) {
             a[p+axis]=std.num.min(low(a,b+axis),std.num.min(low(a,c+axis),low(a,d+axis)))
             a[p+axis+3]=std.num.max(high(a,b+axis),std.num.max(high(a,c+axis),high(a,d+axis)))
         }
+        let l=delta(a,p)
+        let r=delta(a,p+3)
         let at:u64=1
         while at>0 {
-            if intersects(a,p,table+7*at) {
+            if query_box(a,l,r,table+7*at) {
                 if at<n {at*=2
                     continue}
                 let i=(at-n)*12
@@ -230,10 +240,12 @@ priv fn all_edges(mut a:[f32],n:u64,first:u64,links:u64,caps:u64,table:u64) {
         let i=12*a[q].to_u64()
         let j=12*a[q+1].to_u64()
         // Stackless traversal. Ascend from each completed right subtree.
+        let l=delta(a,p)
+        let r=delta(a,p+3)
         let at:u64=1
         while at>0 {
             let other=table+7*at
-            if at<m && intersects(a,p,other) {
+            if at<m && query_box(a,l,r,other) {
                 if at<count {at*=2
                     continue}
                 let f=first+4*a[other+6].to_u64()
@@ -281,19 +293,33 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
         for q in 0..11 { if !a[i+q].is_finite() {return 0} }
         if a[i]<0.0 || a[i]>1.0 || a[i+10]<0.0 {return 0}
         if k>=n {a[i]=0.0}
-        let wave=std.f32.sin(7.0*time+19.0*a[i+2]/h+5.0*a[i+1]/h)
-        let force=[wind*(0.75+0.22*wave),-2.2,wind*0.37*wave]
+        let wave=if reset==1 || a[i]==0.0 || wind==0.0 {0.0} else {
+            std.f32.sin(7.0*time+19.0*a[i+2]/h+5.0*a[i+1]/h)
+        }
         for q in 0..3 {
             let target=a[i+q+1]
             let old=a[i+q+4]
             let speed=std.num.max(-h*0.025,std.num.min(h*0.025,old-a[i+q+7]))
             a[i+7+q]=if reset==1 {target} else {old}
             if reset==1 || a[i]==0.0 {a[i+4+q]=target}
-            else {a[i+4+q]=old+0.91*speed+force[q]*h*a[i]/3600.0+(target-old)*(0.22-0.16*a[i])}
+            else {
+                let force=if q==0 {wind*(0.75+0.22*wave)} else if q==1 {-2.2} else {wind*0.37*wave}
+                a[i+4+q]=old+0.91*speed+force*h*a[i]/3600.0+(target-old)*(0.22-0.16*a[i])
+            }
         }
     }
     if reset==1 {return 1}
     let frame=if reset>1 {reset.to_u64()-1} else {0u64}
+    // The moving body is kinematic. Its complete swept bounds stay valid
+    // for all five projection passes and the final discrete correction.
+    let body=if tree {a.len()-7*caps.to_u64()} else {base}
+    let cull=tree && (faces==0 || body>=base+14*n+6)
+    if cull {
+        for j in 0..caps.to_u64() {
+            let b=12*(n+2*j)
+            edge_box(mut a,body+7*j,b,b+12,a[b+10])
+        }
+    }
     for pass in 0..5 {
         for k in 0..links.to_u64() {
             let j=edges+4*k
@@ -303,6 +329,7 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
             let i=k*12
             if a[i]==0.0 {continue}
             for j in 0..caps.to_u64() {
+                if cull && misses_body(a,i,body+7*j,pass==0) {continue}
                 let b=12*(n+2*j)
                 let radius=a[b+10]
                 if pass==0 {sweep(mut a,i,i,b,b+12,b+12,radius+a[i+10],true)}
@@ -321,6 +348,7 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
                     let i=12*k
                     if a[i]==0.0 {continue}
                     for j in 0..caps.to_u64() {
+                        if cull && misses_body(a,i,body+7*j,false) {continue}
                         let b=12*(n+2*j)
                         capsule_contact(mut a,i,b,b+12,a[b+10])
                     }
@@ -330,4 +358,19 @@ pub fn fabric(mut a:[f32],points:u32,links:u32,faces:u32,caps:u32,h:f32,
         }
     }
     1
+}
+
+priv fn misses_body(a:[f32],i:u64,box:u64,moving:bool) -> bool {
+    let r=a[i+10]
+    // Re-read after each body contact. A correction can push a point into
+    // the next capsule, invalidating any cache of the point's bounds.
+    let y=a[i+5]
+    if (y+r<a[box+1] && (!moving || a[i+8]+r<a[box+1])) ||
+       (y-r>a[box+4] && (!moving || a[i+8]-r>a[box+4])) {return true}
+    let x=a[i+4]
+    if (x+r<a[box] && (!moving || a[i+7]+r<a[box])) ||
+       (x-r>a[box+3] && (!moving || a[i+7]-r>a[box+3])) {return true}
+    let z=a[i+6]
+    (z+r<a[box+2] && (!moving || a[i+9]+r<a[box+2])) ||
+    (z-r>a[box+5] && (!moving || a[i+9]-r>a[box+5]))
 }

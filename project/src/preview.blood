@@ -2,6 +2,7 @@ namespace bloodmodel
 
 // A small orthographic proof sheet. No GPU, viewer, web service or editor required.
 priv struct Sheet {
+    cel: bool = false
     picture: image.Image
     depth: Vec<f32>
     width: u64
@@ -58,12 +59,18 @@ priv fn Sheet.draw(mut sheet: Sheet, p: Part, pic: image.Image, projected: Vec<m
                     tint = swatch(pic, tx, ty)
                 }
                 let gain = light[ia].scale(wa).add(light[ib].scale(wb)).add(light[ic].scale(wc))
-                sheet.paint(pixel, tint, gain.x)
+                if sheet.cel {
+                    // Quantize after interpolation, so shadow boundaries
+                    // cross triangle edges without following tessellation.
+                    let shade:f32=if gain.x<0.795 {0.76} else if gain.x<0.90 {0.875} else {1.0}
+                    sheet.paint(pixel,tint,shade)
+                } else {sheet.paint(pixel, tint, gain.x)}
                 if gain.y > 0.0 {
                     for ch in 0..3 {
                         let j = pixel * 4 + ch
                         let value = sheet.picture.pixels[j].to_f32()
-                        sheet.picture.pixels[j] = std.num.min(255.0, value + gain.y * (255.0 - value)).to_u8()
+                        let bright=if sheet.cel {if gain.y>0.22 {0.19f32} else {0.0f32}} else {gain.y}
+                        sheet.picture.pixels[j] = std.num.min(255.0, value + bright * (255.0 - value)).to_u8()
                     }
                 }
             }
@@ -125,6 +132,29 @@ priv fn Sheet.render_view(mut sheet: Sheet, s: Scene, pic: image.Image, panel: u
         }
         sheet.draw(p, pic, projected, light)
     }
+}
+
+// Additional opposite three-quarter views for comparing asymmetric details.
+// This is a proof render only, independent of the exported PBR materials.
+priv fn cel_proof(s: Scene,pic: image.Image) -> Vec<u8> fails {image.Error} {
+    let w:u64=4096
+    let h:u64=2240
+    let sheet=Sheet {cel:true,
+        picture:image.Image {w:w.to_u32(),h:h.to_u32(),pixels:Vec.filled(w*h*4,255)},
+        depth:Vec.filled(w*h,-1000000.0),width:w,height:h,panel:w/4}
+    sheet.render_view(s,pic,0,-0.54)
+    sheet.render_view(s,pic,1,std.f32.PI*0.5)
+    sheet.render_view(s,pic,2,std.f32.PI)
+    sheet.render_view(s,pic,3,0.54)
+    for i in w..(w*(h-1)) {
+        let z=sheet.depth[i]
+        if z<=-1000000.0 {continue}
+        if z-sheet.depth[i+1]>25.0 || z-sheet.depth[i-1]>25.0 ||
+            z-sheet.depth[i+w]>25.0 || z-sheet.depth[i-w]>25.0 {
+            sheet.paint(i,0x232237,1.0)
+        }
+    }
+    image.png_encode(image.resample(sheet.picture,2048,1120,.Lanczos)?)?
 }
 
 pub fn Scene.preview(s: Scene, pic: image.Image) -> Vec<u8> fails { image.Error } {

@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync as read,writeFileSync as write,mkdirSync,existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {renderCandidate} from './benchmark.mjs';
+import {baseMaps} from './panel_maps.mjs';
 const [label,spin,baseline,...subjects]=process.argv.slice(2);
 if (!/^[a-z][a-z0-9_-]{0,35}$/i.test(label??'')||!subjects.length||!existsSync(spin)||!existsSync(baseline))
   throw Error('node tools/panel.mjs NEW_LABEL SPIN_EXE BASELINE_EXE SUBJECT.glb ...');
@@ -14,9 +15,10 @@ mkdirSync('generated',{recursive:true});mkdirSync(folder);
 const summary={spin:digest(spin),baseline:digest(baseline),current:digest(native),subjects:[]};
 for (const [i,truth] of subjects.entries()){
   const name=label+'-'+i,dir='generated/'+name;
+  const bytes=read(truth),maps=baseMaps(bytes,folder+'/maps-'+i,baseline);
   const src=['front','side','back'].map(view=>{
     const path=folder+'/'+i+'-'+view+'.png';
-    write(path,renderCandidate(read(truth),view,false).image);return path;
+    write(path,renderCandidate(bytes,view,false,maps).image);return path;
   });
   run(process.execPath,'tools/turntable.mjs',name,...src);
   run(spin,dir,'--ordered','--no-eyes');
