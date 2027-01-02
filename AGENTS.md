@@ -1,8 +1,12 @@
 # BloodModel agent guide
 
+For stylized NPCs follow [the cartoon construction checks](CARTOON.md). An inferred draft can exceed 95% front overlap while missing the face and merging the arms. Keep the draft separately. Check headwear, jaw, limb gaps, eyes in profile and clothing in back. Build separate measured components with `contour` for smooth bounded widths, `machined` for rigid sections and curved markings for faces. Render the exported static file with `node tools/cast_proof.mjs generated/hero.glb` and inspect the proof before delivery.
+
+For source builds after v0.9.0 use [the planning and sculpting guide](PLANNING.md). Run `-Plan` on an unfamiliar image, check its proposed regions against the mask, then author the subject. A draft is never sufficient evidence of a detailed result. Inspect `-Sculpt -Review` as a separate candidate. For a detailed rig use [assembly motion](ASSEMBLY.md).
+
 For detailed builds, read [CONSTRUCTION.md](CONSTRUCTION.md). Identify the actual components before choosing a construction method. Treat inference as a draft. Use editable geometry for features that must survive rotation. Inspect `-Review` color, clay and opposite three-quarter sheets before delivery. Rebuild warped sections or disconnected details even if their silhouettes score highly. Never use a humanoid clothing heuristic to finish a mechanical subject.
 
-For v0.9.0 consult [AUTHORED.md](AUTHORED.md), [AUTO_FACE.md](AUTO_FACE.md) and [DRESS.md](DRESS.md). Check arm thickness, hand depth, facial marks and hidden thigh placement before delivering an inferred model.
+For the development build after v0.8.0 consult [AUTHORED.md](AUTHORED.md), [AUTO_FACE.md](AUTO_FACE.md) and [DRESS.md](DRESS.md). Check arm thickness, hand depth, facial marks and hidden thigh placement before delivering an inferred model.
 
 For the development build after v0.7.0 read [FIELD.md](FIELD.md) and [PACK.md](PACK.md). Check inferred rigid sections, wrist positions and loads against the supplied views. Inspect shoulder connections and hand clearance before rigging. The current Rowan example is rowan-relief.
 

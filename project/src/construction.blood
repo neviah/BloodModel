@@ -1,5 +1,84 @@
 namespace bloodmodel
 
+// Shape-preserving Hermite slopes on a nonuniform Y grid. The weighted
+// harmonic mean vanishes at turns and beside flat sections.
+priv fn contour_slope(h:f32,k:f32,d:f32,e:f32)->f32 {
+    if (d<=0.0 && e>=0.0) || (d>=0.0 && e<=0.0) {return 0.0}
+    (3.0*(h+k))/((2.0*k+h)/d+(k+2.0*h)/e)
+}
+
+priv fn contour_end(h:f32,k:f32,d:f32,e:f32)->f32 {
+    let m=d+h*(d-e)/(h+k)
+    if (d<=0.0 && m>=0.0) || (d>=0.0 && m<=0.0) {return 0.0}
+    if m.abs()>3.0*d.abs() {return 3.0*d}
+    m
+}
+
+// Zero adjacent interval lengths denote missing neighbors at the ends.
+priv fn contour_sample(a:f32,b:f32,c:f32,d:f32,g:f32,h:f32,k:f32,t:f32)->f32 {
+    if t==0.0 || b==c {return b}
+    if g==0.0 && k==0.0 {return b+t*(c-b)}
+    let sec=(c-b)/h
+    let prev=if g>0.0 {(b-a)/g} else {sec}
+    let next=if k>0.0 {(d-c)/k} else {sec}
+    let m=if g>0.0 {contour_slope(g,h,prev,sec)} else {contour_end(h,k,sec,next)}
+    let n=if k>0.0 {contour_slope(h,k,sec,next)} else {contour_end(h,g,sec,prev)}
+    let u=1.0-t
+    let value=b+(c-b)*t*t*(3.0-2.0*t)+h*t*u*(u*m-t*n)
+    std.num.min(std.num.max(b,c),std.num.max(std.num.min(b,c),value))
+}
+
+// Keep measured centers and radii within the local source interval even
+// when blending wide cheeks into a short, narrow neck or a hat into a rim.
+pub fn contour(mut s:Scene,name:str,tint:u32,rows:Vec<Row>) {
+    let rings:Vec<Row>=[]
+    let last=rows.len()-1
+    for i in 0..last {
+        let a=rows[if i==0 {0} else {i-1}]
+        let b=rows[i]
+        let c=rows[i+1]
+        let d=rows[std.num.min(i+2,last)]
+        let g=b.y-a.y
+        let h=c.y-b.y
+        let k=d.y-c.y
+        for j in 0..4 {
+            let t=j.to_f32()*0.25
+            rings.push(row(contour_sample(a.x,b.x,c.x,d.x,g,h,k,t),b.y+h*t,
+                contour_sample(a.z,b.z,c.z,d.z,g,h,k,t),
+                contour_sample(a.rx,b.rx,c.rx,d.rx,g,h,k,t),
+                contour_sample(a.rz,b.rz,c.rz,d.rz,g,h,k,t)))
+        }
+    }
+    rings.push(rows[last])
+    s.loft(name,tint,rings)
+}
+
+test "contour preserves linear slopes and extrema across uneven measurements" {
+    for j in 0..101 {
+        let t=j.to_f32()*0.01
+        let line=contour_sample(0.0,2.0,22.0,26.0,1.0,10.0,2.0,t)
+        assert (line-(2.0+20.0*t)).abs()<0.00001
+        assert contour_sample(42.0,1.0,1.0,6.0,1.0,14.0,1.0,t)==1.0
+        let tip=contour_sample(41.0,0.1,0.3,52.0,1.0,18.0,1.0,t)
+        assert tip>=0.1 && tip<=0.3
+    }
+    assert contour_slope(1.0,5.0,3.0,-1.0)==0.0
+    assert contour_end(10.0,1.0,1.0,-20.0)==3.0
+}
+
+test "contour recipe generates four steps between each measured ring" {
+    let pic=image.Image {w:24,h:24,pixels:Vec.filled(2304,255)}
+    let s=canvas(pic,1.0)
+    let p=Piece {name:"hat",kind:"contour",paint:[190,62,29],
+        rows:[[11.0,2.0,0.0,1.0,1.0],[11.0,12.0,2.0,8.0,6.0],[12.0,13.0,1.0,7.0,6.0]]}
+    assert p.construct(pic,mut s)
+    assert s.parts[0].points.len()==362 && s.parts[0].valid()
+    let center=s.point(11.0,12.0,2.0)
+    assert (s.parts[0].points[160].y-center.y).abs()<0.00001
+    p.rows[2][1]=12.0
+    assert !p.construct(pic,mut s)
+}
+
 // Turn a tapered shaft with two small fillets at each edge. End sections
 // are inset to hold the end-face normals independent of the barrel.
 pub fn spindle(mut s: Scene, name: str, color: u32, a: math.Vec4, b: math.Vec4) {

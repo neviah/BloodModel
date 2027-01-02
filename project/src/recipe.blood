@@ -46,7 +46,7 @@ pub fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
     }
     let columns: u64 = match part.kind {
         "oval" => 6,
-        "loft" | "machined" | "tailored" => 5,
+        "loft" | "machined" | "tailored" | "contour" => 5,
         "sweep" | "spindle" => 4,
         _ => return false,
     }
@@ -72,6 +72,7 @@ pub fn Piece.construct(part: Piece, pic: image.Image, mut s: Scene) -> bool {
         let rows: Vec<Row> = []
         for r in part.rows { rows.push(row(r[0], r[1], r[2], r[3], r[4])) }
         if part.kind=="machined" {machined(mut s,part.name,color,rows)}
+        else if part.kind=="contour" {contour(mut s,part.name,color,rows)}
         else if part.kind=="tailored" {tailored(mut s,part.name,color,rows,0.0)}
         else {s.loft(part.name, color, rows)}
     } else {
