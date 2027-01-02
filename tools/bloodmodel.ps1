@@ -56,7 +56,7 @@ if ($Assembly) {
 if ($Infer) {
     if ($Recipe -or $Design -ne 'auto' -or $Study -or $Pose) {throw 'Use -Infer with the image, without a separate design, recipe or study.'}
     $Design=$Infer
-    if ($Infer -ne 'npc') {$Texture=$true}
+    $Texture=$true
 }
 if ($Complete -and ($Design -ne 'figure' -or $Recipe)) {throw '-Complete requires -Infer figure.'}
 if ($Terrain -and !$AutoRig -and !$Rig) {throw 'Supply -AutoRig or -Rig for terrain.'}
@@ -299,4 +299,5 @@ if ($Image) {
     elseif ($Study) { Write-Host "$root\$stem.mask.png" }
     else { Write-Host "$root\$stem.png" }
 }
+
 

@@ -242,9 +242,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         report_views(scene, shots, log, stem)?
         if refine { refine_colors(mut scene,shots,stem)? }
         if facial {face_normals(mut scene)}
+        if review && args[1]=="npc" {text_file("$stem.quality.json",std.json.encode(npc_review(scene,pic,shots[0].grid,suit_map(pic,shots[0].grid))))?}
         if args[7] == "on" {
             if game {source=scene.clone()}
-            atlas = bake(mut scene, mut shots)?
+            atlas = if args[1]=="npc" {npc_paint(mut scene,mut shots)?} else {bake(mut scene, mut shots)?}
             std.sys.Fs.write_atomic("$stem.atlas.png", scene.texture)?
         }
     } else if !mode.is_empty() {
@@ -301,7 +302,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
             let name=if level==32000 {"$stem.game"} else {"$stem.distance"}
             if kept>level {std.sys.Stdio.eprintln("Kept $kept triangles to preserve closed geometry. Requested $level.")}
             for part in reduced.parts {if !part.valid() {return 2}}
-            if !scene.texture.is_empty() {let _=bake(mut reduced,mut shots)?}
+            if !scene.texture.is_empty() {let _=if args[1]=="npc" {npc_paint(mut reduced,mut shots)?} else {bake(mut reduced,mut shots)?}}
             if rotate && !scene.texture.is_empty() {face_forward(mut reduced)}
             for part in mut reduced.parts {for v in mut part.points {v.y-=floor}}
             if pbr {prepare_finishes(mut reduced)?}
@@ -347,3 +348,4 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     std.sys.Stdio.write_out("$stem.glb   ${scene.parts.len()} parts   $count triangles\n")?
     0
 }
+

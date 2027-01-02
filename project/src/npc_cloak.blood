@@ -1,0 +1,137 @@
+namespace bloodmodel
+
+// A short mantle can hide the crotch and leave the hands as small,
+// detached runs just above a continuous band of fabric. Require both
+// the disappearing fingers and a second, wider step down to bare legs.
+priv fn npc_cloak(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>) {
+    let h=m.bottom-m.top
+    let c=m.cx
+    let end=m.gap_y
+    if h<80.0 || end<m.chin+0.25*h || end>m.bottom-0.16*h {return}
+    let wide=0.0f32
+    let last=0.0f32
+    let hand=0.0f32
+    let count=0u64
+    let sample:Vec<Vec<f32>>=[]
+    for r in rows {
+        if r.y<end-0.09*h || r.y>=end || r.split {continue}
+        if r.a-r.l>h*0.019 && r.r-r.b>h*0.019 {
+            hand=r.y
+            continue
+        }
+        if hand==0.0 || r.a>r.l || r.b<r.r {continue}
+        let w=std.num.min(c-r.l,r.r-c)
+        if w<0.148*h || w>0.24*h {continue}
+        let mid=channels(swatch(pic,c.to_u64(),r.y.to_u64()))
+        let l=channels(swatch(pic,(c-w*0.82).to_u64(),r.y.to_u64()))
+        let b=channels(swatch(pic,(c+w*0.82).to_u64(),r.y.to_u64()))
+        if l.sub(b).length()>60.0 || l.sub(mid).length()>66.0 || mid.length()<35.0 {continue}
+        wide+=w
+        last=r.y
+        count+=1
+        for sign in [-1.0f32,1.0] {
+            sample.push(suit_row(r.y,c+sign*w*0.82,0.0,w*0.10,1.0))
+        }
+    }
+    if count<2 || end-last>0.019*h || end-hand<0.018*h {return}
+    wide/=count.to_f32()
+    let shin=0.0f32
+    let leg_x=0.0f32
+    let leg_w=0.0f32
+    for r in rows {
+        if !r.split || r.y<=end || r.y>end+0.061*h {continue}
+        let outer=std.num.max(c-r.l,r.r-c)
+        let inner=(r.b-r.a)*0.5
+        if outer>wide*0.72 || inner<0.012*h || outer-inner<0.035*h {continue}
+        shin=r.y
+        leg_x=(outer+inner)*0.5
+        leg_w=(outer-inner)*0.5
+        break
+    }
+    if shin==0.0 {return}
+    let paint=section_paint(pic,sample)
+    let wrist=hand-0.094*h
+    let waist=hand-0.16*h
+    let hem=hand-0.010*h
+    let hip=hem-0.066*h
+    let collar=m.chin+0.022*h
+    if waist<=collar+0.08*h {return}
+    // Recover the wrist before shortening either arm. Split only after
+    // validating both sides to avoid partial edits on occluded characters.
+    let sleeves:Vec<u64>=[]
+    let palms:Vec<u64>=[]
+    let legs:Vec<u64>=[]
+    for suffix in ["R","L"] {
+        for i in 0..d.parts.len() {
+            let p=d.parts[i]
+            if p.name=="Arm$suffix sleeve 0" && p.rows.len()>=4 && p.rows[0][1]<wrist {
+                for v in p.rows {
+                    if v[1]>hand-0.026*h && v[1]<=hand {sleeves.push(i);break}
+                }
+            }
+            if p.name=="Hand$suffix palm" {palms.push(i)}
+            if p.name=="Leg$suffix shin 0" && p.rows.len()>=3 && p.rows[p.rows.len()-1][1]>shin {legs.push(i)}
+        }
+    }
+    if sleeves.len()!=2 || palms.len()!=2 || legs.len()!=2 {return}
+    for index in 0..d.parts.len() {
+        let p=d.parts[index].clone()
+        if p.name!="Body torso 0" {continue}
+        let torso:Vec<Vec<f32>>=[]
+        for v in p.rows {
+            if v[1]>=hem {continue}
+            let u=suit_bound((v[1]-waist)/(hem-waist),0.0,1.0)
+            let w=std.num.min(v[3],h*(0.093+0.044*u-0.030*u*u*u*u))
+            torso.push(suit_row(v[1],c,v[2],w,std.num.min(v[4],0.080*h)))
+        }
+        torso.push(suit_row(hem,c,0.0,0.088*h,0.062*h))
+        p.rows=move torso
+        p.paint=section_paint(pic,p.rows)
+        d.parts[index]=move p
+    }
+    for j in 0..2 {
+        let sign=if j==0 {-1.0f32} else {1.0f32}
+        let sleeve:Vec<Vec<f32>>=[]
+        let palm:Vec<Vec<f32>>=[]
+        for v in d.parts[sleeves[j]].rows {
+            if v[1]>hand {break}
+            if v[1]<=wrist || palm.is_empty() {sleeve.push(v.clone())}
+            if v[1]>=wrist {palm.push(v.clone())}
+        }
+        let v=palm[palm.len()-1].clone()
+        palm.push(suit_row(hand+0.004*h,v[0],v[2],v[3]*0.48,v[4]*0.49))
+        d.parts[sleeves[j]].paint=section_paint(pic,sleeve)
+        d.parts[sleeves[j]].rows=move sleeve
+        d.parts[palms[j]].paint=section_paint(pic,palm)
+        d.parts[palms[j]].rows=move palm
+        let leg:Vec<Vec<f32>>=[
+            suit_row(hip,c+sign*leg_x*0.69,0.0,leg_w*1.24,leg_w*1.39),
+            suit_row(hem,c+sign*leg_x*0.85,0.0,leg_w*1.12,leg_w*1.25),
+            suit_row(end,c+sign*leg_x*0.94,0.0,leg_w,leg_w*1.09)]
+        for r in d.parts[legs[j]].rows {if r[1]>=shin {leg.push(r.clone())}}
+        d.parts[legs[j]].rows=move leg
+    }
+    // The shoulder end passes into the upper back. The lower end clears
+    // the thighs and binds to the torso independently of either hand.
+    let z= -0.105*h
+    let panel:Vec<Vec<f32>>=[
+        suit_row(collar,c,-0.048*h,wide*0.42,0.028*h),
+        suit_row(collar+0.08*h,c,-0.070*h,wide*0.68,0.035*h),
+        suit_row(waist,c,-0.083*h,wide*0.80,0.031*h),
+        suit_row(hip,c,-0.096*h,wide*0.94,0.027*h),
+        suit_row(hand,c,z,wide,0.026*h),
+        suit_row(end,c,z,wide,0.022*h)]
+    d.parts.push(Piece {name:"Body cloak",kind:"contour",paint:paint.clone(),rows:move panel})
+    for j in 0..2 {
+        let sign=if j==0 {-1.0f32} else {1.0f32}
+        let tip=std.num.min(shin-0.006*h,end+0.031*h)
+        if tip<=end+0.005*h {continue}
+        let fold:Vec<Vec<f32>>=[
+            suit_row(end-0.022*h,c+sign*wide*0.72,z,wide*0.24,0.014*h),
+            suit_row(end,c+sign*wide*0.72,z,wide*0.28,0.018*h),
+            suit_row((end+tip)*0.5,c+sign*wide*0.86,z,wide*0.14,0.013*h),
+            suit_row(tip,c+sign*wide*0.93,z,wide*0.036,0.006*h)]
+        d.parts.push(Piece {name:"Body cloak fold $j",kind:"contour",paint:paint.clone(),rows:move fold})
+    }
+}
+

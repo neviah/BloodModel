@@ -1,0 +1,296 @@
+namespace bloodmodel
+
+// Use a narrow prior around the pattern line so a nearby ornament or a
+// second overlapping outline cannot pull a sleeve all the way to the hem.
+priv fn drape_edge(pic:image.Image,m:NpcMap,r:Section,sign:f32,x:f32,tol:f32)->f32 {
+    let edge=suit_seam(pic,r,m,sign,x)
+    if (edge-x).abs()>tol {return x}
+    edge
+}
+
+// Four planar facets around the measured peak. Keep the lower point
+// embedded in the dome so individual stones remain attached in profile.
+priv fn drape_stone(mut d:Recipe,pic:image.Image,id:u64,x:f32,y:f32,z:f32,
+    base:f32,end:f32,w:f32) {
+    let rings:Vec<Vec<f32>>=[]
+    let samples:Vec<Vec<f32>>=[]
+    for t in [0.0f32,0.54,1.0] {
+        let u=x+(base-x)*t
+        let v=y+(end-y)*t
+        let a=if t==0.54 {w} else {0.08*w}
+        let b=a*0.79
+        rings.push([u+a,v,z,u,v,z+b,u-a,v,z,u,v,z-b])
+        if t==0.54 {samples.push(suit_row(v,u,z,a,b))}
+    }
+    let paint=section_paint(pic,samples)
+    d.parts.push(Piece {name:"Head crystal $id",kind:"rings",paint:move paint,rows:move rings})
+}
+
+// A narrow central peak followed by multiple independent lateral runs
+// above the forehead is evidence for a crest over a smaller skull.
+priv fn drape_head(mut d:Recipe,pic:image.Image,m:NpcMap,strips:Vec<Vec<u64>>)->f32 {
+    let hh=m.chin-m.top
+    let start=m.top
+    let ridge=0.0f32
+    let idx=0u64
+    for i in 0..strips.len() {
+        let line=strips[i]
+        if line.len()<4 {continue}
+        let r=section_of(line,m.cx)
+        if r.y>m.top+0.41*hh {break}
+        if r.split {
+            if r.y-m.top<0.05*hh && (0.5*(r.l+r.r)-m.cx).abs()<0.05*hh {continue}
+            return m.top
+        }
+        if line.len()>=13 && r.a-r.l>0.13*hh && r.r-r.b>0.13*hh {
+            if r.y-m.top<0.13*hh || ridge<0.038*hh || ridge>0.16*hh {return m.top}
+            start=r.y+0.035*hh
+            idx=i
+            break
+        }
+        ridge=std.num.max(ridge,0.5*(r.b-r.a))
+    }
+    if idx==0 {return m.top}
+    let height=m.chin-start
+    let c=m.cx
+    let radius=0.53*height
+    let skull:Vec<Vec<f32>>=[]
+    for k in 0..21 {
+        let t=k.to_f32()/20.0
+        let dome=std.num.max(0.009,4.0*t*(1.0-t)).sqrt()
+        let jaw=suit_bound((t-0.58)/0.42,0.0,1.0)
+        let rx=radius*dome*(1.0-0.25*jaw)
+        let rz=height*dome*(0.46-0.12*jaw)
+        skull.push(suit_row(start+height*t,c,height*(0.22*jaw-0.026),rx,rz))
+    }
+    // This pass runs immediately after suit_head. Replace its provisional
+    // skull and any side lobes now assigned to the crown or hair.
+    d.parts=[]
+    suit_piece(mut d,pic,"Head face 0",skull,0.18)
+    drape_stone(mut d,pic,0,c,m.top,height*0.23,c,start+height*0.20,ridge)
+    let id=1u64
+    let extent=0.0f32
+    for i in idx..strips.len() {
+        let line=strips[i]
+        if line.len()<7 {continue}
+        let r=section_of(line,c)
+        if r.y>start+0.18*height {break}
+        let far=std.num.min(c-r.l,r.r-c)
+        if i!=idx && far<extent+0.048*height {continue}
+        extent=far
+        for j in 0..((line.len()-1)/3) {
+            let a=line[3*j+1].to_f32()
+            let b=line[3*j+2].to_f32()
+            if a<=c && b>=c {continue}
+            let tip=(a+b)*0.5
+            let dx=tip-c
+            if dx.abs()>0.75*height || b-a>0.20*height {continue}
+            let w=suit_bound((b-a)*1.45,height*0.057,height*0.096)
+            let base=c+0.68*dx
+            let end=r.y+height*(0.18+0.30*dx.abs()/height)
+            let z=height*0.22-dx.abs()*0.19
+            drape_stone(mut d,pic,id,tip,r.y,z,base,end,w)
+            id+=1
+        }
+    }
+    start
+}
+
+
+priv fn npc_drape(mut d:Recipe,pic:image.Image,g:Grid,m:NpcMap)->bool {
+    let h=m.bottom-m.top
+    let c=m.cx
+    let span=m.gap_y-m.chin
+    if h<85.0 || span<0.36*h || m.gap_y<m.bottom-0.23*h {return false}
+    let info=scan(pic,g,"drape")
+    let rows:Vec<Section>=[]
+    let ankles=0.0f32
+    let pitch=0.0f32
+    let width=0.0f32
+    let open=0u64
+    let covered=0u64
+    for strip in info.strips {
+        if strip.len()<4 {continue}
+        let r=section_of(strip,c)
+        rows.push(r)
+        let t=(r.y-m.chin)/span
+        if t>0.12 && t<0.62 {
+            if r.split || r.a-r.l>0.034*h || r.r-r.b>0.034*h {open+=1}
+            else {covered+=1}
+        }
+        if r.y>m.gap_y && r.y<m.bottom-0.04*h && strip.len()==7 && r.split {
+            let a=r.a-r.l
+            let b=r.r-r.b
+            if std.num.min(a,b)<0.025*h || (a-b).abs()>0.032*h {continue}
+            pitch+=(r.r+r.b-r.l-r.a)*0.25
+            width+=(a+b)*0.25
+            ankles+=1.0
+        }
+    }
+    if covered<8 || open*4>covered || ankles<4.0 {return false}
+    pitch/=ankles
+    width/=ankles
+    if pitch>0.095*h || width>0.055*h {return false}
+
+    // A curtain narrows above the hands. Locate that saddle, then the
+    // bilateral step at the fingertips and the flare below the wrists.
+    let saddle=m.chin
+    let narrow=h
+    let upper=0.0f32
+    let flare=0.0f32
+    let drop=0.0f32
+    let hands=0.0f32
+    for i in 1..rows.len() {
+        let r=rows[i]
+        let t=(r.y-m.chin)/span
+        let w=std.num.min(c-r.l,r.r-c)
+        if t>0.04 && t<0.27 {upper=std.num.max(upper,w)}
+        if t>0.29 && t<0.52 && w<narrow {narrow=w;saddle=r.y}
+        if t>0.54 && t<0.8 {
+            let prev=rows[i-1]
+            let cut=std.num.min(r.l-prev.l,prev.r-r.r)
+            if cut>drop {hands=prev.y;drop=cut}
+        }
+        if t>0.80 && t<0.96 {flare=std.num.max(flare,w)}
+    }
+    if upper<narrow+0.032*h || narrow<0.095*h || drop<0.018*h ||
+        flare<pitch+width+0.065*h || hands-saddle<0.09*h {return false}
+
+    let shoulder=m.chin+0.38*(saddle-m.chin)
+    let waist=saddle-0.18*(saddle-m.chin)
+    let cuff=hands-0.26*(hands-shoulder)
+    let skirt=hands+0.21*(m.gap_y-hands)
+    let chest=std.num.min(narrow*0.54,width*3.2)
+    let belt=chest*0.51
+    let hem=std.num.min(narrow,flare*0.71)
+    // Confirm paired ink ridges within the silhouette before committing.
+    let seen=0u64
+    for r in rows {
+        if r.y<shoulder || r.y>waist {continue}
+        let t=(r.y-shoulder)/(waist-shoulder)
+        let dx=chest+(belt-chest)*t
+        let pair=true
+        for sign in [-1.0f32,1.0] {
+            let x=c+sign*suit_seam(pic,r,m,sign,dx)
+            let delta=(face_value(pic,x-0.01*h,r.y)+face_value(pic,x+0.01*h,r.y))*0.5-face_value(pic,x,r.y)
+            if delta<40.0 {pair=false}
+        }
+        if pair {seen+=1}
+    }
+    if seen<2 {return false}
+    let scalp=drape_head(mut d,pic,m,info.strips)
+    let root=scalp+0.28*(m.chin-scalp)
+
+    let core:Vec<Vec<f32>>=[]
+    let dress:Vec<Vec<f32>>=[]
+    for r in rows {
+        let y=r.y
+        if y>=m.chin-0.028*h && y<=waist+0.016*h {
+            let rise=suit_bound((y-m.chin)/(shoulder-m.chin),0.0,1.0)
+            let t=suit_bound((y-shoulder)/(waist-shoulder),0.0,1.0)
+            let target=chest*(0.24+0.76*rise*rise)+(belt-chest)*t
+            let a=drape_edge(pic,m,r,-1.0,target,h*0.019)
+            let b=drape_edge(pic,m,r,1.0,target,h*0.019)
+            let w=std.num.max(chest*0.24,(a+b)*0.5)
+            core.push(suit_row(y,c+(b-a)*0.5,0.0,w,std.num.min(chest*0.80,w*1.1)))
+        }
+        if y>=waist-0.011*h && y<=skirt {
+            let t=suit_bound((y-waist)/(hands-waist),0.0,1.0)
+            let target=belt+(hem-belt)*t
+            let a=drape_edge(pic,m,r,-1.0,target,0.024*h)
+            let b=drape_edge(pic,m,r,1.0,target,0.024*h)
+            let taper=suit_bound((skirt-y)/(skirt-hands),0.10,1.0)
+            dress.push(suit_row(y,c+0.5*(b-a),0.01*h+0.065*h*(1.0-taper),
+                (a+b)*0.48*taper,(belt+0.034*h*t)*taper))
+        }
+    }
+    suit_split(mut d,pic,"Body torso 0","Body torso fitted",core,shoulder,0.46)
+    suit_piece(mut d,pic,"Body rigid skirt",dress,0.48)
+
+    for j in 0..2 {
+        let suffix=if j==0 {"R"} else {"L"}
+        let sign=if j==0 {-1.0f32} else {1.0f32}
+        let locks:Vec<Vec<f32>>=[]
+        let sleeve:Vec<Vec<f32>>=[]
+        let arm:Vec<Vec<f32>>=[]
+        let train:Vec<Vec<f32>>=[]
+        let legs:Vec<Vec<f32>>=[]
+        for r in rows {
+            let y=r.y
+            let far=if j==0 {c-r.l} else {r.r-c}
+            if y>=root && y<saddle {
+                let t=suit_bound((y-shoulder)/(saddle-shoulder),0.0,1.0)
+                let sweep=suit_bound((y-root)/std.num.max(1.0,m.eye_y-root),0.0,1.0)
+                let arch=suit_bound((y-m.eye_y)/(shoulder-m.eye_y),0.0,1.0)
+                let inner=chest*(0.79-0.46*arch+1.62*t*t)
+                let outer=far-(1.0-sweep)*std.num.max(0.0,far-chest*0.84)
+                let w=std.num.max(0.003*h,(outer-inner)*0.5)
+                let z=h*(-0.046+0.034*sweep-0.060*arch+0.041*t*t)
+                locks.push(suit_row(y,c+sign*(outer-w),z,w,std.num.min(w*1.07,h*(0.036+0.036*arch))))
+            }
+            let puff=waist-0.11*(waist-shoulder)
+            if y>=shoulder && y<=puff {
+                let t=(y-shoulder)/(puff-shoulder)
+                let w=0.50*chest*(0.27+0.73*(4.0*t*(1.0-t)).sqrt())
+                let center=chest*(1.05+0.15*t)
+                let edge=drape_edge(pic,m,r,sign,center+w,h*0.015)
+                sleeve.push(suit_row(y,c+sign*(edge-w),0.008*h,w*0.94,w*1.04))
+            }
+            if y>=shoulder+0.012*h && y<=hands {
+                let t=suit_bound((y-puff)/(cuff-puff),0.0,1.0)
+                let palm=suit_bound((y-cuff)/(hands-cuff),0.0,1.0)
+                let outer=if y>=saddle {far} else {
+                    drape_edge(pic,m,r,sign,chest*1.43+(narrow-chest*1.43)*t,0.016*h)
+                }
+                let full=chest*(0.52-0.12*t+0.25*(4.0*palm*(1.0-palm)))
+                let inner=drape_edge(pic,m,r,sign,outer-full,0.015*h)
+                let w=std.num.max(0.009*h,(outer-inner)*0.5)*(1.0-0.47*palm*palm*palm)
+                arm.push(suit_row(y,c+sign*(outer-w),h*(0.012+0.034*t),w,std.num.min(w,width)))
+            }
+            if y>=waist && y<m.gap_y+0.025*h {
+                let t=suit_bound((y-waist)/(hands-waist),0.0,1.0)
+                let outer=if y<=hands {belt+(flare*0.80-belt)*t} else {far}
+                let tail=suit_bound((y-skirt)/(m.gap_y-skirt),0.0,1.0)
+                let inner=tail*tail*outer*0.81
+                let w=(outer-inner)*0.5
+                if outer>pitch+width+0.025*h || y<skirt {
+                    train.push(suit_row(y,c+sign*(outer-w),-h*(0.045+0.046*t),w,
+                        std.num.min(w,h*(0.028-0.011*tail))))
+                }
+            }
+            if y>=hands-0.05*h {
+                let t=suit_bound((m.gap_y-y)/(m.gap_y-hands),0.0,1.0)
+                let outer=pitch+width+0.54*width*t
+                let inner=pitch-width
+                if r.split && far<pitch+width*2.2 {
+                    outer=far
+                    inner=if j==0 {c-r.a} else {r.b-c}
+                } else if y>skirt {
+                    outer=drape_edge(pic,m,r,sign,outer,width*0.45)
+                    inner=drape_edge(pic,m,r,sign,inner,width*0.33)
+                }
+                let w=(outer-inner)*0.5
+                let toe=suit_bound((y-m.ankle)/(m.bottom-m.ankle),0.0,1.0)
+                // Keep the hidden thigh inside the ink boundary where a
+                // grazing projection would smear the skirt outline.
+                let inset=0.10*suit_bound((m.gap_y-y)/(m.gap_y-skirt),0.0,1.0)
+                legs.push(suit_row(y,c+sign*(inner+w),0.036*h*toe,w*(1.0-inset),w*(1.07+0.77*toe)))
+            }
+        }
+        if locks.len()>2 {
+            let tip=locks[locks.len()-1].clone()
+            tip[0]+=sign*tip[3]*0.40
+            tip[1]+=tip[3]*0.43
+            tip[2]+=tip[3]*0.65
+            tip[3]*=0.14
+            tip[4]*=0.14
+            locks.push(move tip)
+        }
+        suit_piece(mut d,pic,"Head curtain $suffix",locks,0.72)
+        suit_piece(mut d,pic,"Arm$suffix sleeve 0",sleeve,0.42)
+        suit_split(mut d,pic,"Arm$suffix forearm","Hand$suffix palm",arm,cuff,0.46)
+        suit_piece(mut d,pic,"Body rigid train $suffix",train,0.52)
+        suit_split(mut d,pic,"Leg$suffix shin 0","Foot$suffix boot",legs,m.ankle,0.46)
+    }
+    true
+}

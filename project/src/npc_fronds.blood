@@ -1,0 +1,77 @@
+namespace bloodmodel
+
+// A lateral fan has a rising, a transverse and a descending ray. Find
+// their ends independently on each flank. Keep the roots inside the skull
+// and bow the shafts away from the cheek in depth.
+priv fn npc_ray_point(a:math.Vec3,b:math.Vec3,bow:f32,t:f32)->math.Vec3 {
+    let q=line(a,b,t)
+    q.y+=bow*4.0*t*(1.0-t)
+    q.z-=bow*2.0*t*(1.0-t)
+    q
+}
+
+priv fn npc_fronds(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>) {
+    let h=m.chin-m.top
+    if h<=0.0 {return}
+    for side in ["L","R"] {
+        let sign=if side=="L" {1.0f32} else {-1.0f32}
+        let far=[0.0f32,0.0,0.0]
+        let level=[0.0f32,0.0,0.0]
+        let samples:Vec<Vec<f32>>=[]
+        for row in rows {
+            let v=(row.y-m.top)/h
+            if v>0.96 {break}
+            let width=if sign>0.0 {row.r-m.cx} else {m.cx-row.l}
+            let i=if v<0.30 {0u64} else if v<0.64 {1u64} else {2u64}
+            // The highest ray points up, so favor the top of its envelope.
+            if i==0 && v>0.085 {continue}
+            if width>far[i] {
+                far[i]=width
+                level[i]=v
+            }
+            if width>0.64*h {
+                samples.push([m.cx+sign*(width-0.073*h),row.y,0.0,0.045*h])
+            }
+        }
+        if samples.is_empty() {continue}
+        let paint=section_paint(pic,samples)
+        for i in 0..3 {
+            let ax=[0.26f32,0.405,0.39]
+            let ay=[0.435f32,0.517,0.665]
+            if far[i]<(ax[i]+0.17)*h {continue}
+            let y=if i==0 {0.038f32} else {level[i]}
+            let x=far[i]-h*(if i==0 {0.061f32} else {0.018f32})
+            let a=math.Vec3.new(m.cx+sign*ax[i]*h,m.top+ay[i]*h,-0.034*h)
+            let b=math.Vec3.new(m.cx+sign*x,m.top+y*h,-h*(0.055+0.059*i.to_f32()))
+            let bow=if i==0 {0.052*h} else {0.033*h}
+            let size=std.num.min(h,b.sub(a).length()*2.16)
+            let shaft:Vec<Vec<f32>>=[]
+            for t in [0.0f32,0.28,0.56,0.82,0.955,1.0] {
+                let p=npc_ray_point(a,b,bow,t)
+                let radius=if t==1.0 {0.012f32} else {0.056-0.022*t}
+                shaft.push([p.x,p.y,p.z,radius*size])
+            }
+            d.parts.push(Piece {name:"Head frond $side $i",kind:"sweep",paint:section_paint(pic,shaft),rows:move shaft})
+            // Opposing lateral buds lean toward the tip. Stagger them along
+            // the curved shaft and offset them in Z to keep a readable edge.
+            for bank in 0..2 {
+                let direction=if bank==0 {-1.0f32} else {1.0f32}
+                for k in 0..3 {
+                    let t=0.25+0.225*k.to_f32()+0.048*bank.to_f32()
+                    let root=npc_ray_point(a,b,bow,t)
+                    let next=npc_ray_point(a,b,bow,t+0.12)
+                    let axis=next.sub(root).normalize_or_zero()
+                    let normal=math.Vec3.new(-axis.y*sign,axis.x*sign,0.0).scale(direction)
+                    let reach=if k==1 {0.146f32} else {0.126f32}
+                    let tip=root.add(axis.scale(0.129*size)).add(normal.scale(reach*size))
+                    tip.z+=direction*0.03*size
+                    let mid=line(root,tip,0.64).add(axis.scale(0.012*size))
+                    let end=line(mid,tip,0.68)
+                    d.parts.push(Piece {name:"Head barb $side $i $bank $k",kind:"sweep",paint:paint.clone(),rows:[
+                        [root.x,root.y,root.z,0.038*size],[mid.x,mid.y,mid.z,0.035*size],
+                        [end.x,end.y,end.z,0.027*size],[tip.x,tip.y,tip.z,0.011*size]]})
+                }
+            }
+        }
+    }
+}

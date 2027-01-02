@@ -107,25 +107,21 @@ priv fn npc_stamp(mut recipe:Recipe,pic:image.Image,g:Grid,s:Scene,m:NpcMap,vari
 }
 
 priv fn npc_search(pic:image.Image,g:Grid,stem:str) -> Option<Scene> needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
-    let m=npc_detect(pic,g)
+    let m=suit_map(pic,g)
     text_file("$stem.components.json",std.json.encode(m))?
     let log=NpcSearch {candidates:[],selected:0}
     let best=canvas(pic,1.65)
     let design=""
     let loss=100.0f32
-    for variant in 0..4 {
-        let recipe=if variant==0 {
-            let .Some(draft)=interpret(pic,g,true) else {continue}
-            move draft
-        } else {npc_form(pic,g,m,variant-1)}
+    for variant in 0..3 {
+        let recipe=suit_fit(pic,g,m,variant)
+        if recipe.parts.is_empty() {recipe=npc_form(pic,g,m,variant)}
         if recipe.parts.is_empty() {continue}
-        if variant!=0 {
-            let .Some(raw)=from_recipe(pic,std.json.encode(recipe)) else {continue}
-            npc_stamp(mut recipe,pic,g,raw,m,variant-1)
-        }
+        let angle_loss=npc_angles(mut recipe,m.bottom-m.top)
         let text=std.json.encode(recipe)
         let .Some(candidate)=from_recipe(pic,text) else {continue}
         let review=npc_review(candidate,pic,g,m)
+        review.loss+=angle_loss
         if review.loss<loss {
             log.selected=log.candidates.len()
             loss=review.loss
@@ -139,3 +135,5 @@ priv fn npc_search(pic:image.Image,g:Grid,stem:str) -> Option<Scene> needs {std.
     text_file("$stem.design.json",design)?
     .Some(move best)
 }
+
+

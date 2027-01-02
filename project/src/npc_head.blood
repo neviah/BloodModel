@@ -1,0 +1,223 @@
+namespace bloodmodel
+
+// Fit a rounded cranial mass, then trace paired protrusions independently.
+// Sudden bilateral changes indicate separate appendages or a rigid housing.
+priv fn suit_head(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>,blend:f32) {
+    let c=m.cx
+    let hh=m.chin-m.top
+    let h=m.bottom-m.top
+    let jump=0.0f32
+    let level=0.0f32
+    let below=0.0f32
+    let lower=0.0f32
+    let detached=0.0f32
+    for i in 1..rows.len() {
+        let r=rows[i]
+        let v=(r.y-m.top)/hh
+        if v>=1.0 {break}
+        let prev=rows[i-1]
+        let step=std.num.min(prev.l-r.l,r.r-prev.r)
+        if v>0.115 && v<0.79 && step>jump && (r.split || r.a>r.l || r.b<r.r) {
+            jump=step
+            level=v
+            below=(prev.r-prev.l)*0.5
+        }
+        if r.split && v<0.4 {detached=v}
+        if v>0.40 && v<0.89 {lower=std.num.max(lower,(r.r-r.l)*0.5)}
+    }
+    let rigid=level>0.52 && jump>0.12*hh && below>0.29*hh
+    let wide=lower>0.83*hh && detached>0.1
+    let peaks=jump>0.14*hh && level<0.38 && below>0.21*hh && !wide
+    let pinnae=(detached>0.05 || peaks) && !wide
+    let outer=std.num.min(lower,hh*0.61)
+    if rigid {outer=below}
+    if jump>hh*0.12 && level>=0.38 && !rigid {outer=below}
+    if wide {outer=hh*0.495}
+    if pinnae {outer=std.num.min(outer,hh*0.565)}
+    let brim=(!rigid && !pinnae && !wide && lower>0.635*hh && jump<hh*0.105 && m.crown_end>m.top+hh*0.23 && m.crown_end<m.eye_y-0.15*hh && m.crown_end<m.top+hh*0.46)
+    let cap_band=jump>0.12*hh && level>=0.38 && !rigid && !wide
+    let head:Vec<Vec<f32>>=[]
+    let crest:Vec<Vec<f32>>=[]
+    let wings:Vec<Vec<Vec<f32>>>=[[],[]]
+    let crown=if peaks {suit_bound((m.crown_end-m.top)/hh,0.22,0.36)} else {0.0f32}
+    for i in 0..rows.len() {
+        let r=rows[i]
+        let v=(r.y-m.top)/hh
+        if v>1.0 {break}
+        let far=(r.r-r.l)*0.5
+        let center=(r.l+r.r)*0.5
+        let t=if wide {0.26f32} else if pinnae {0.065f32} else {0.0f32}
+        let q=suit_bound((v-t)/(1.0-t),0.0,1.0)
+        let curve=std.num.max(0.025,1.0-(q-0.51)*(q-0.51)*3.68).sqrt()
+        let w=std.num.min(far,outer*std.num.min(1.0,curve*1.12))
+        let z=std.num.min(w*1.07,0.477*hh*curve)
+        if rigid {
+            w=std.num.min(far,outer)
+            if v>0.35 {w=outer*(if v>0.97 {0.91f32} else {1.0f32})}
+            z=std.num.min(outer*0.84,w*0.91)
+        }
+        if brim {
+            w=std.num.min(w,hh*0.51)
+            z=std.num.min(z,w*0.85)
+        }
+        if peaks && v<=crown {
+            let width=std.num.min(far,below*(1.12-0.4*v))
+            crest.push(suit_row(r.y,c,hh*(0.01+0.56*v),width,width*0.98))
+        }
+        if !rigid && v>0.61 {
+            let u=suit_bound((v-0.61)/0.39,0.0,1.0)
+            let limit=outer*(1.0-0.65*u*u*u)
+            w=std.num.min(w,limit)
+        }
+        if v>=t && !(peaks && v<0.125) {
+            if i>0 && i+1<rows.len() && v>0.14 && !rigid {
+                let a=rows[i-1]
+                let b=rows[i+1]
+                let avg=(a.r-a.l+b.r-b.l)*0.25
+                w=std.num.min(w,avg+h*0.003)
+            }
+            if peaks && v<crown {z=std.num.min(z,hh*v*1.24)}
+            let cx=c+suit_bound(center-c,-hh*0.025,hh*0.025)
+            head.push(suit_row(r.y,cx,0.0,w,z))
+        }
+        for j in 0..2 {
+            let sign=if j==0 {-1.0f32} else {1.0f32}
+            let dist=if j==0 {c-r.l} else {r.r-c}
+            let loose=if j==0 {c-r.a} else {r.b-c}
+            let inner=std.num.max(hh*0.14,w-hh*0.115)
+            let flared=dist-w>0.042*hh && v<0.83
+            if pinnae && v<0.48 {
+                if peaks && v<level {continue}
+                inner=std.num.max(hh*0.16,dist-hh*(0.12+0.53*v))
+                flared=dist>0.35*hh
+            }
+            if r.split {inner=std.num.max(inner,loose)}
+            if wide && v<0.91 {flared=dist>outer;inner=outer*0.79}
+            if rigid {flared=dist>outer+0.069*hh;inner=outer*0.86}
+            if brim || (cap_band && v<level) || !flared || dist<=inner+h*0.008 {continue}
+            let rw=(dist-inner)*0.5
+            let depth=std.num.min(hh*0.115,rw*0.88)
+            wings[j].push(suit_row(r.y,c+sign*(inner+rw),-hh*0.045,rw,depth))
+        }
+    }
+    if head.len()<3 {return}
+    suit_piece(mut d,pic,"Head face 0",head,0.75)
+    if rigid {d.parts[0].kind="machined"}
+    // When the same upper pigment extends down both temples, continue the
+    // hair or helmet behind the face rather than wrapping the skin.
+    let hair:Vec<Vec<f32>>=[]
+    let side:Vec<Vec<f32>>=[]
+    for v in head {
+        let dy=(v[1]-m.top)/hh
+        if dy>0.11 && dy<0.36 {hair.push(v.clone())}
+        if dy>0.4 && dy<0.84 {
+            for sign in [-1.0f32,1.0] {side.push(suit_row(v[1],v[0]+v[3]*sign*0.82,0.0,v[3]*0.14,1.0))}
+        }
+    }
+    if !hair.is_empty() && !side.is_empty() {
+        let pigment=section_paint(pic,hair)
+        if npc_band_distance(pigment,section_paint(pic,side))<124.0 || rigid {d.parts[0].paint=pigment.clone()}
+    }
+    if cap_band || brim {
+        // Tuck the scalp below the sloping back of the crown.
+        for v in mut d.parts[0].rows {
+            let u=(v[1]-m.top)/hh
+            let depth=suit_bound((u-0.10)/0.40,0.0,1.0)
+            v[1]+=hh*0.174*(1.0-depth)
+            v[4]*=0.46+0.54*depth
+            v[3]*=0.72+0.28*depth
+            v[2]+=hh*0.085*(1.0-depth)
+        }
+        let cloth:Vec<Vec<f32>>=[]
+        let broad=if brim {lower} else {outer*1.04}
+        let end=if brim {0.566f32} else {level}
+        let slots:Vec<Vec<f32>>=[]
+        for v in head {
+            let u=(v[1]-m.top)/hh
+            if u>end-0.055 {continue}
+            let w=std.num.min(broad*0.985,v[3]*1.065)
+            if u<0.29 {cloth.push(v.clone())}
+            slots.push([v[1]-0.009*hh,w,std.num.max(v[4]+0.032*hh,w*0.90)])
+        }
+        slots.push([m.top+(end-0.04)*hh,broad*0.99,broad*0.99])
+        slots.push([m.top+end*hh,broad,broad])
+        slots.push([m.top+(end+0.04)*hh,broad*0.97,broad*0.97])
+        let rings:Vec<Vec<f32>>=[]
+        for s in slots {
+            let ring:Vec<f32>=[]
+            let f=suit_bound((s[0]-m.top)/hh*2.2,0.0,1.0)
+            let tilt=if brim {0.34f32*f} else {0.145f32*f}
+            for j in 0..48 {
+                let a=j.to_f32()*6.2831853/48.0
+                let x=s[1]*std.f32.cos(a)
+                let z=s[2]*std.f32.sin(a)
+                ring.push(c+x)
+                ring.push(s[0]-z*tilt)
+                ring.push(z)
+            }
+            rings.push(move ring)
+        }
+        if !cloth.is_empty() {d.parts.push(Piece {name:"Head brim",kind:"rings",paint:section_paint(pic,cloth),rows:move rings})}
+    }
+    if pinnae && !peaks && !wide && lower>hh*0.70 && !hair.is_empty() {
+        let fur:Vec<Vec<f32>>=[]
+        for v in hair {fur.push(suit_row(v[1],c,0.0,v[3]*0.47,1.0))}
+        d.parts[0].paint=section_paint(pic,fur)
+    }
+    if crest.len()>=3 {suit_piece(mut d,pic,"Head crown 0",crest,blend)}
+    for j in 0..2 {
+        let name=if j==0 {"R"} else {"L"}
+        if wide {continue}
+        let wing=wings[j].clone()
+        if wing.len()<3 {continue}
+        let n=wing.len()
+        if wing[n-1][1]-wing[0][1]<h*0.032 {continue}
+        let a=wing[0].clone()
+        let b=wing[n-1].clone()
+        a[1]=std.num.max(0.0,a[1]-h*0.008)
+        b[1]+=h*0.012
+        a[3]*=0.32
+        a[4]*=0.3
+        b[3]*=0.32
+        b[4]*=0.3
+        let section:Vec<Vec<f32>>=[]
+        if a[1]<wing[0][1] {section.push(a)}
+        for v in wing {section.push(v.clone())}
+        section.push(b)
+        suit_piece(mut d,pic,"Head crest $name",section,0.55)
+    }
+    if wide {
+        npc_fronds(mut d,pic,m,rows)
+        return
+    }
+    if rigid {return}
+    if brim {
+        let y=m.eye_y+0.34*(m.chin-m.eye_y)
+        let color=channels(swatch(pic,c.to_u64(),y.to_u64()))
+        let depth=0.0f32
+        for v in head {if (v[1]-y).abs()<h*0.014 {depth=std.num.max(depth,v[4])}}
+        if depth>0.18*hh && color.x>color.z+68.0 {
+            d.parts.push(Piece {kind:"oval",name:"Head bill",paint:[color.x.to_u32(),color.y.to_u32(),color.z.to_u32()],rows:[[c,y,depth-0.018*hh,hh*0.236,hh*0.115,hh*0.135]]})
+            return
+        }
+    }
+    // A broad contrast island at the center of the muzzle can stand
+    // proud of the cheek plane. Do not extrude narrow line art.
+    let y=m.eye_y+0.20*(m.chin-m.eye_y)
+    let r=std.num.min(m.eye_dx*0.65,hh*0.133)
+    let color=channels(swatch(pic,c.to_u64(),y.to_u64()))
+    let distance=0.0f32
+    let frontier=0.0f32
+    if r<2.0 || c<r*1.8 || c+r*1.8>=pic.w.to_f32() {return}
+    for sign in [-1.0f32,1.0] {
+        distance+=color.sub(channels(swatch(pic,(c+sign*r*0.5).to_u64(),y.to_u64()))).length()
+        frontier+=color.sub(channels(swatch(pic,(c+sign*r*1.57).to_u64(),y.to_u64()))).length()
+    }
+    if distance<100.0 && frontier>138.0 && r>hh*0.07 && !(color.x>color.y && color.y>color.z && color.z>105.0 && color.x-color.y<90.0) {
+        let depth=0.0f32
+        for v in head {if (v[1]-y).abs()<h*0.013 {depth=std.num.max(depth,v[4])}}
+        if depth>r {
+            d.parts.push(Piece {kind:"oval",name:"Head muzzle",paint:[color.x.to_u32(),color.y.to_u32(),color.z.to_u32()],rows:[[c,y,depth-r*0.19,r,r*0.83,r*0.83]]})
+        }
+    }
+}

@@ -1,0 +1,314 @@
+namespace bloodmodel
+
+// Bilateral cartoon pattern fitting, in reference pixels. Infer a core from
+// the upper body before considering asymmetric tails and wide footwear.
+priv fn suit_bound(v:f32,a:f32,b:f32)->f32 {std.num.min(b,std.num.max(a,v))}
+
+priv fn suit_map(pic:image.Image,g:Grid)->NpcMap {
+    let m=npc_detect(pic,g)
+    let h=m.bottom-m.top
+    let scanlines=scan(pic,g,"pattern")
+    let lines=scanlines.strips
+    let n=lines.len()
+    if n<32 {return move m}
+    let axis=0.0f32
+    let count=0.0f32
+    for i in n/8..(n*3/5) {
+        let line=lines[i]
+        if line.len()<4 {continue}
+        axis+=(line[1]+line[line.len()-2]).to_f32()*0.5
+        count+=1.0
+    }
+    if count<8.0 {return move m}
+    m.cx=axis/count
+    let rows:Vec<Section>=[]
+    for line in lines {if line.len()>=4 {rows.push(section_of(line,m.cx))}}
+    if rows.len()<30 {return move m}
+    let span=rows.len()/14
+    let best= -1000.0f32
+    for i in rows.len()/5..(rows.len()/2) {
+        let r=rows[i]
+        if r.split {continue}
+        let a=rows[i-span]
+        let b=rows[i+span]
+        let w=r.r-r.l
+        let v=(r.y-m.top)/h
+        let prior=(v-0.342).abs()
+        let score=(std.num.min(a.r-a.l,b.r-b.l)-w)*0.53+(a.r-a.l+b.r-b.l)*0.11-w*0.51-prior*h*0.48
+        if score>best {best=score;m.chin=r.y}
+    }
+    m.shoulder=m.chin+0.04*h
+    let gap=m.bottom
+    let last=m.bottom
+    for j in 0..rows.len()/2 {
+        let r=rows[rows.len()-1-j]
+        if r.split && r.a>r.l && r.b<r.r && r.b-r.a>h*0.004 {
+            if last-r.y>h*0.045 && gap<m.bottom {break}
+            gap=r.y
+            last=r.y
+        }
+    }
+    if gap<m.bottom {m.gap_y=gap}
+    m.gap_y=suit_bound(m.gap_y,m.chin+0.18*h,m.bottom-0.105*h)
+    m.hip=m.gap_y-0.045*h
+    m.ankle=std.num.max(m.bottom-0.095*h,m.gap_y+(m.bottom-m.gap_y)*0.44)
+    m.head_rx=std.num.min(h*0.235,(m.chin-m.top)*0.58)
+    m.eye_cx=m.cx
+    m.eye_score=0.0
+    npc_locate_eyes(pic,mut m,rows)
+    move m
+}
+
+// Each pattern consists of cubic bounded sections. Filter the radius and
+// center independently. Avoid copying small outline bumps into depth.
+priv fn suit_piece(mut design:Recipe,pic:image.Image,label:str,raw:Vec<Vec<f32>>,strength:f32) {
+    let n=raw.len()
+    if n<2 {return}
+    let rows:Vec<Vec<f32>>=[]
+    for i in 0..n {
+        let v=raw[i].clone()
+        if i>0 && i+1<n {
+            for k in [0u64,2,3,4] {
+                let s=if k==4 {0.7f32} else {strength}
+                v[k]+=s*((raw[i-1][k]+raw[i+1][k])*0.5-v[k])
+            }
+        }
+        rows.push(move v)
+    }
+    let paint=section_paint(pic,rows)
+    design.parts.push(Piece {name:label.clone(),kind:"contour",paint:move paint,rows:move rows})
+}
+
+priv fn suit_split(mut d:Recipe,pic:image.Image,label:str,second:str,raw:Vec<Vec<f32>>,at:f32,s:f32) {
+    let a:Vec<Vec<f32>>=[]
+    let b:Vec<Vec<f32>>=[]
+    for v in raw {
+        if v[1]>=at || !b.is_empty() {b.push(v.clone())}
+        if b.len()<2 {a.push(v.clone())}
+    }
+    if a.len()<3 || b.len()<3 {suit_piece(mut d,pic,label,raw,s);return}
+    suit_piece(mut d,pic,label,a,s)
+    suit_piece(mut d,pic,second,b,s)
+}
+
+priv fn suit_row(y:f32,x:f32,z:f32,w:f32,d:f32)->Vec<f32> {
+    [x,y,z,std.num.max(0.8,w),std.num.max(0.8,d)]
+}
+
+// Search the likely sleeve boundary for a narrow ink valley. Ignore flat
+// dark regions. Prefer a real gap where the limb separates from the body.
+priv fn suit_seam(pic:image.Image,r:Section,m:NpcMap,sign:f32,expect:f32)->f32 {
+    let h=m.bottom-m.top
+    let best=0.0f32
+    let cut=expect
+    for k in 0..31 {
+        let dx=expect+(k.to_f32()-15.0)*h*0.0025
+        let x=m.cx+sign*dx
+        if x<=r.l+h*0.016 || x>=r.r-h*0.016 {continue}
+        let contrast=(face_value(pic,x-h*0.009,r.y)+face_value(pic,x+h*0.009,r.y))*0.5-face_value(pic,x,r.y)
+        let score=contrast-35.0-(dx-expect).abs()*2200.0/h
+        if score>best {cut=dx;best=score}
+    }
+    cut
+}
+
+priv fn suit_fit(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
+    let d=Recipe {width:pic.w,height:pic.h,metres:1.7,parts:[]}
+    let h=m.bottom-m.top
+    let c=m.cx
+    let info=scan(pic,g,"suit")
+    if h<45.0 || info.strips.len()<32 {return move d}
+    let rows:Vec<Section>=[]
+    for line in info.strips {if line.len()>=4 {rows.push(section_of(line,c))}}
+    let blend=if variant==0 {0.4f32} else if variant==1 {0.64f32} else {0.54f32}
+    let ch=m.chin
+    
+    let end=m.gap_y
+    // A one-sided plume can close a narrow crotch gap in the mask.
+    // Recover its upper edge from repeated near-axis runs.
+    let plume=false
+    let lateral=0u64
+    for r in rows {
+        if r.y<m.bottom-0.18*h || r.y>m.bottom-0.055*h {continue}
+        if (r.l+r.r-2.0*c).abs()>h*0.11 {lateral+=1}
+    }
+    if lateral>=4 {
+        for r in rows {
+            if r.y<end-h*0.09 || r.y>=end || !r.split {continue}
+            if r.a>c-0.045*h && r.b<c+0.045*h && r.b-r.a>0.004*h {
+                end=r.y
+                plume=true
+                break
+            }
+        }
+    }
+    
+    let shoulder=ch+(end-ch)*0.17
+    let reach=std.num.min(m.bottom-0.16*h,std.num.max(ch+h*0.19,ch+(m.gap_y-ch)*0.84))
+    let hands=reach
+    let drop=0.034*h
+    for i in 2..rows.len() {
+        let r=rows[i]
+        if r.y<reach-0.16*h || r.y>std.num.min(reach+0.21*h,m.bottom-0.154*h) {continue}
+        let before=rows[i-2]
+        let delta=std.num.min(r.l-before.l,before.r-r.r)-0.17*(r.y-reach).abs()
+        if delta>drop {drop=delta;hands=before.y}
+    }
+    // Keep arms independent of the pelvis. Tall characters' fingers often
+    // extend well beyond the first row with a gap between the legs.
+    for i in 1..rows.len() {
+        if drop>0.034*h && rows[i].y>hands && rows[i].y<=hands+h*0.014 && rows[i].r-rows[i].l>(rows[i-1].r-rows[i-1].l)*0.855 && rows[i].y<std.num.min(reach+0.19*h,m.bottom-0.15*h) {hands=rows[i].y}
+    }
+    
+    let core:Vec<Vec<f32>>=[]
+    let arms:Vec<Vec<Vec<f32>>>=[[],[]]
+    
+    let legs:Vec<Vec<Vec<f32>>>=[[],[]]
+    let extras:Vec<Vec<Vec<f32>>>=[[],[]]
+    let width=std.num.min(h*0.07,(m.right-m.left)*0.108)
+    let arm_scale=if variant==2 {0.84f32} else {1.0f32}
+    for idx in 0..rows.len() {
+        let r=rows[idx]
+        let y=r.y
+        
+        let l=c-r.l
+        let right=r.r-c
+        let small=std.num.min(l,right)
+        let cuts=[std.num.min(l,small+0.015*h),std.num.min(right,small+0.015*h)]
+        if y>=ch-0.021*h && y<=std.num.max(end,hands) {
+            for j in 0..2 {
+                let sign=if j==0 {-1.0f32} else {1.0f32}
+                let far=if j==0 {l} else {right}
+                if y<ch+0.016*h || y>hands || far<h*0.064 {continue}
+                let t=suit_bound((y-shoulder)/std.num.max(h*0.09,hands-shoulder),0.0,1.0)
+                let w=width*arm_scale*(1.87-0.72*t)
+                let inner=far-w
+                let gap=if j==0 {c-r.a} else {r.b-c}
+                if !r.split && far-gap>0.024*h {
+                    cuts[j]=gap
+                    inner=std.num.max(gap+h*0.006,far-w*1.34)
+                    for line in info.strips {
+                        if line[0].to_f32()!=y {continue}
+                        for k in 0..((line.len()-1)/3) {
+                            let left=(line[1+k*3].to_f32()-c)*sign
+                            let right_edge=(line[2+k*3].to_f32()-c)*sign
+                            let near=std.num.min(left,right_edge)
+                            let distant=std.num.max(left,right_edge)
+                            if near>gap && distant-near>0.007*h {inner=std.num.min(distant-h*0.004,near);if j==1 {break}}
+                        }
+                    }
+                } else if r.split {
+                    inner=far-w
+                    for line in info.strips {
+                        if line[0].to_f32()!=y {continue}
+                        for k in 0..((line.len()-1)/3) {
+                            let left=(line[1+k*3].to_f32()-c)*sign
+                            let right_edge=(line[2+k*3].to_f32()-c)*sign
+                            let near=std.num.min(left,right_edge)
+                            let distant=std.num.max(left,right_edge)
+                            if distant==far {inner=near}
+                            if distant>0.035*h && near<0.065*h && distant<far {cuts[j]=distant}
+                        }
+                    }
+                } else {
+                    inner=suit_seam(pic,r,m,sign,std.num.max(far*0.45,inner))
+                    cuts[j]=inner+0.012*h
+                    inner-=0.009*h
+                }
+                if arms[j].is_empty() {inner=std.num.max(inner,far-0.044*h);cuts[j]=inner+0.013*h}
+                if y>hands-0.011*h {inner+=0.39*(far-inner)}
+                inner=std.num.max(inner,far-width*2.4)
+                let radius=(far-inner)*0.5
+                arms[j].push(suit_row(y,c+sign*(inner+radius),0.005*h,radius,std.num.min(width,radius*1.09)))
+            }
+            if y<=end {
+            let limit=if y<ch {h*0.082} else if y<shoulder {h*0.138} else {h*0.246}
+            let a=std.num.min(cuts[0],limit)
+            let b=std.num.min(cuts[1],limit)
+            let w=(a+b)*0.5
+            let radius=std.num.min(w*0.93,h*(0.105+0.016*(y-ch)/(end-ch)))
+            let taper=suit_bound((end-y)/(0.047*h),0.0,1.0)
+            w*=0.88+0.12*taper
+            let depth=radius*(0.70+0.30*taper)
+            core.push(suit_row(y,c+(b-a)*0.5,-0.003*h,w,depth))
+        }
+        }
+        if y<end-0.032*h {continue}
+        for j in 0..2 {
+            let sign=if j==0 {-1.0f32} else {1.0f32}
+            let far=if j==0 {l} else {right}
+            let inner=if !r.split {0.004*h} else if j==0 {c-r.a} else {r.b-c}
+            let limit=std.num.min(h*0.22,small+h*0.014)
+            if y>hands && far>small+h*0.047 && small>0.025*h && y<m.bottom-h*0.04 {
+                let w=(far-limit+0.033*h)*0.5
+                extras[j].push(suit_row(y,c+sign*(far-w),-0.076*h,w,std.num.min(w,0.052*h)))
+            }
+            far=std.num.min(far,limit)
+            if plume && y>end {inner=std.num.max(inner,h*0.008)}
+            if y<=hands {far=std.num.min(far,cuts[j])}
+            if y<end {far=std.num.min(far,h*0.15)}
+            if y<=hands && far>h*0.196 {far=h*0.137}
+            if y<end && m.bottom-end<0.15*h {inner=far*0.5;far*=0.86}
+            if far-inner<0.006*h {continue}
+            let w=(far-inner)*0.5
+            let toe=suit_bound((y-m.ankle)/std.num.max(1.0,m.bottom-m.ankle),0.0,1.0)
+            legs[j].push(suit_row(y,c+sign*(inner+w),0.042*h*toe,w,std.num.min(0.105*h,w*(1.02+toe*0.59))))
+        }
+    }
+    suit_head(mut d,pic,m,rows,blend)
+    if npc_drape(mut d,pic,g,m) {return move d}
+    suit_piece(mut d,pic,"Body torso 0",core,blend)
+    for j in 0..2 {
+        let suffix=if j==0 {"R"} else {"L"}
+        suit_split(mut d,pic,"Arm$suffix sleeve 0","Hand$suffix palm",arms[j],hands-0.074*h,blend)
+        suit_split(mut d,pic,"Leg$suffix shin 0","Foot$suffix boot",legs[j],m.ankle,blend)
+        if extras[j].len()>=5 {
+            let raw=extras[j].clone()
+            let root=raw[0].clone()
+            let sign=if j==0 {-1.0f32} else {1.0f32}
+            if raw.len()>=10 && (plume || raw.len()<17) {
+                let top=raw[0][1]
+                let bottom=raw[raw.len()-1][1]
+                let far=0.0f32
+                for v in raw {far=std.num.max(far,(v[0]-c).abs()+v[3])}
+                let path:Vec<Vec<f32>>=[]
+                for k in 0..18 {
+                    let t=k.to_f32()/17.0
+                    let x=c+sign*far*(0.08+0.89*t)
+                    let y=top-h*0.078+(bottom-top+h*0.079)*t*t
+                    let z= -h*(0.068+0.070*std.f32.sin(t*3.14159))
+                    let radius=h*(0.034+0.059*std.f32.sin(t*2.64)*t)
+                    radius*=suit_bound((1.015-t)*4.2,0.12,1.0)
+                    path.push([x,y,z,radius])
+                }
+                d.parts.push(Piece {name:"Body rigid tail plume",kind:"sweep",paint:section_paint(pic,raw),rows:move path})
+                continue
+            }
+            if raw.len()>=10 {
+                let path:Vec<Vec<f32>>=[]
+                let y=raw[0][1]
+                let k=raw.len()/2
+                path.push([c+sign*h*0.027,y-h*0.069,-h*0.067,h*0.036])
+                path.push([c+sign*h*0.082,y-h*0.055,-h*0.118,h*0.043])
+                path.push([c+sign*h*0.146,y-h*0.034,-h*0.115,h*0.047])
+                path.push([raw[k][0],raw[k][1],-h*0.082,std.num.min(h*0.053,raw[k][3]*0.80)])
+                d.parts.push(Piece {kind:"sweep",name:"Body rigid tail base",paint:section_paint(pic,raw),rows:move path})
+            }
+            let tip=raw[raw.len()-1].clone()
+            root[1]-=h*0.012
+            root[3]*=0.54
+            root[4]*=0.65
+            root[2]*=0.46
+            tip[1]+=h*0.009
+            tip[3]*=0.4
+            tip[4]*=0.5
+            let train:Vec<Vec<f32>>=[root]
+            for v in raw {train.push(v.clone())}
+            train.push(tip)
+            let label=if raw.len()>=10 {"Body rigid tail plume"} else {"Body rigid train $suffix"}
+            suit_piece(mut d,pic,label,train,blend)
+        }
+    }
+    npc_cloak(mut d,pic,m,rows)
+    move d
+}

@@ -1,0 +1,154 @@
+namespace bloodmodel
+
+@derive(Copy)
+priv struct NpcProbe {
+    point:math.Vec3
+    skin:Influence
+}
+
+@derive(Copy)
+priv struct NpcObstacle {
+    joint:u64
+    offset:math.Vec3
+    inverse:math.Vec3
+    radius:f32
+}
+
+// Intersect the chord between successive samples in the moving obstacle's
+// normalized local coordinates. Both endpoints can lie outside the surface.
+priv fn npc_chord_depth(a:math.Vec3,b:math.Vec3)->f32 {
+    let d=b.sub(a)
+    let t=npc_limit(-a.dot(d)/std.num.max(1.0e-12,d.length_sq()),0.0,1.0)
+    let q=a.add(d.scale(t)).length_sq()
+    if q>=1.0 {return 0.0}
+    1.0-std.f32.sqrt(q)
+}
+
+priv fn npc_contact_cost(r:Armature,c:ClipSpec,probes:Vec<NpcProbe>,objects:Vec<NpcObstacle>)->f32 {
+    let previous=Vec.filled(probes.len()*objects.len(),math.Vec3.ZERO)
+    let cost=0.0f32
+    for frame in 0..33 {
+        let world=hierarchy(r,performance(r,c,frame.to_f32()/32.0))
+        let index=0u64
+        for p in probes {
+            let point=math.Vec3.ZERO
+            for k in 0..4 {
+                let w=p.skin.weights[k]
+                if w<=0.0 {continue}
+                let id=p.skin.ids[k]
+                let local=p.point.sub(r.joints[id].rest).mul(world[id].size)
+                point=point.add(world[id].rot.mul_vec3(local).add(world[id].pos).scale(w))
+            }
+            for o in objects {
+                let base=world[o.joint]
+                let q=base.rot.conjugate().mul_vec3(point.sub(base.pos)).sub(o.offset).mul(o.inverse)
+                if frame>0 {
+                    let depth=npc_chord_depth(previous[index],q)*o.radius
+                    cost+=depth*depth
+                }
+                previous[index]=q
+                index+=1
+            }
+        }
+    }
+    cost
+}
+
+priv fn npc_spread(side:str,degrees:f32)->MotionTrack {
+    let angle=if side==".L" {degrees} else {-degrees}
+    MotionTrack {joint:"UpperArm$side",frames:[
+        [0.0,0.0,0.0,angle,0.0,0.0,0.0],[1.0,0.0,0.0,angle,0.0,0.0,0.0]]}
+}
+
+// Use the exported arm weights, including bend helpers. Approximate each
+// body component by its own ellipsoid so a front pocket does not thicken
+// the entire jacket. Rigid body accessories already follow Spine exactly.
+priv fn npc_clearance(s:Scene,labels:Vec<u64>,mut spec:RigSpec) {
+    let errors:Vec<str>=[]
+    let .Some(r)=assemble_rig(s,spec,0.0,mut errors) else {return}
+    let .Some(spine)=joint_index(r,"Spine") else {return}
+    let objects:Vec<NpcObstacle>=[]
+    for i in 0..s.parts.len() {
+        if labels[i]!=0 {continue}
+        let b=picture_bounds(s,s.parts[i])
+        let extent=b.size.scale(0.5*s.scale)
+        let radius=std.num.min(extent.x,std.num.min(extent.y,extent.z))
+        if radius<=0.001*r.height {continue}
+        let center=s.point(b.center.x,b.center.y,b.center.z)
+        objects.push(NpcObstacle {joint:spine,offset:center.sub(r.joints[spine].rest),
+            inverse:math.Vec3.new(1.0/extent.x,1.0/extent.y,1.0/extent.z),radius})
+    }
+    if objects.is_empty() {return}
+    for arm in 0..2 {
+        let side=if arm==0 {".L"} else {".R"}
+        let .Some(elbow)=joint_index(r,"Forearm$side") else {continue}
+        let probes:Vec<NpcProbe>=[]
+        for i in 0..s.parts.len() {
+            if labels[i]!=2+arm && labels[i]!=4+arm {continue}
+            let n=s.parts[i].points.len()
+            let samples=std.num.min(n,32u64)
+            for k in 0..samples {
+                let j=k*n/samples
+                let point=s.parts[i].points[j]
+                // Exclude the intentional overlap at the shoulder seam.
+                if labels[i]==2+arm && point.y>r.joints[elbow].rest.y {continue}
+                probes.push(NpcProbe {point,skin:r.skin[i][j]})
+            }
+        }
+        if probes.is_empty() {continue}
+        for i in 0..spec.clips.len() {
+            let initial=npc_contact_cost(r,spec.clips[i],probes,objects)
+            if initial<=0.0 {continue}
+            let best=initial
+            let spread=0.0f32
+            for degrees in [3.0f32,6.0,9.0,12.0,15.0] {
+                let trial=spec.clips[i].clone()
+                trial.tracks.push(npc_spread(side,degrees))
+                let cost=npc_contact_cost(r,trial,probes,objects)
+                if cost<best {
+                    best=cost
+                    spread=degrees
+                }
+                if best==0.0 {break}
+            }
+            // One constant adjustment keeps the loop closed and avoids
+            // chatter. Ignore tiny gains to preserve the authored gesture.
+            if best<initial*0.95 {
+                spec.clips[i].tracks.push(npc_spread(side,spread))
+            }
+        }
+    }
+}
+
+test "NPC sweep detects crossing, stationary contact and tangent" {
+    let a=math.Vec3.new(-2.0,0.0,0.0)
+    let b=math.Vec3.new(2.0,0.0,0.0)
+    assert npc_chord_depth(a,b)==1.0
+    assert npc_chord_depth(a.add(math.Vec3.Y),b.add(math.Vec3.Y))==0.0
+    assert npc_chord_depth(a,a)==0.0
+    assert npc_chord_depth(b.scale(0.25),b.scale(0.25))==0.5
+}
+
+test "NPC clearance steers only the glove crossing a rigid pouch" {
+    let s=Scene {width:320.0,height:500.0,scale:0.003}
+    s.oval("Head cap",0x112233,160.0,95.0,0.0,80.0,85.0,70.0)
+    s.oval("Body vest",0x223344,160.0,250.0,0.0,52.0,90.0,45.0)
+    s.oval("Body rigid pouch",0x334455,229.0,320.0,0.0,20.0,29.0,22.0)
+    for side in ["L","R"] {
+        let d=if side=="L" {1.0f32} else {-1.0f32}
+        s.oval("Arm$side sleeve",0x998877,160.0+75.0*d,245.0,0.0,13.0,64.0,14.0)
+        s.oval("Hand$side glove",0x998877,160.0+82.0*d,320.0,0.0,13.0,19.0,15.0)
+        s.oval("Leg$side trouser",0x998877,160.0+30.0*d,395.0,0.0,20.0,75.0,25.0)
+    }
+    let spec=npc_rig(s)
+    let errors:Vec<str>=[]
+    let r=assemble_rig(s,spec,0.0,mut errors) ?? Armature {}
+    assert errors.is_empty() && r.clips.len()==5
+    let idle=r.clips[0]
+    assert idle.tracks.len()==1 && idle.tracks[0].joint=="UpperArm.L"
+    let original=ClipSpec {name:"Idle",style:"idle",seconds:3.2,intensity:0.54,wind:0.0,tracks:[]}
+    let hand=joint_index(r,"Hand.L") ?? 0
+    let before=hierarchy(r,performance(r,original,0.5))
+    let after=hierarchy(r,performance(r,idle,0.5))
+    assert after[hand].pos.x>before[hand].pos.x+0.01
+}

@@ -201,3 +201,4 @@ BloodModel is an independent project inspired by [Anime Pilot](https://github.co
 
 See [NPC trials](NPC.md) for experimental automatic modeling, game meshes and animation.
 
+See [automatic cartoon fitting](ROUND.md) for illustrated NPCs from one front drawing.

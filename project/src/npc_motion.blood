@@ -217,6 +217,7 @@ pub fn npc_rig(s:Scene) -> RigSpec {
         else {rule(mut r,n,["Head"],"rigid",1.0)}
     }
     npc_clips(mut r,h,ankle-hip)
+    npc_clearance(s,labels,mut r)
     move r
 }
 
