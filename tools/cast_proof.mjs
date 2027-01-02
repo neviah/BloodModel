@@ -49,7 +49,6 @@ function pixels(buf){
 }
 
 const S=2,W=400*S,H=560*S,N=W*H,angles=[0,37,90,180]
-const stride=1+3*W/S*angles.length
 const srgb=v=>255*(v<.0031308?v*12.92:1.055*v**(1/2.4)-.055)
 function bounds(meshes,angle){
   const a=angle*Math.PI/180,c=cos(a),s=sin(a)
@@ -115,7 +114,7 @@ function raster(meshes,atlas,view,scale){
 }
 
 // Contact inking, horizon shading and a diffuse key light, all in view space.
-function paint({z,nx,ny,nz,rgb},foot,rows,column){
+function paint({z,nx,ny,nz,rgb},foot,rows,column,stride){
   const edges=[-1,1,-W,W,-2,2,-2*W,2*W,-W-1,-W+1,W-1,W+1]
   const samples=[]
   for(let i=0;i<20;i++){
@@ -171,15 +170,28 @@ function paint({z,nx,ny,nz,rgb},foot,rows,column){
   }
 }
 
-const [file,target]=process.argv.slice(2)
-if(!file||!/\.glb$/i.test(file))throw Error('Usage: node tools/cast_proof.mjs model.glb [out.png]')
-const out=target||file.slice(0,-4)+'.proof.png'
-if(!/\.png$/i.test(out))throw Error('Expected a PNG output')
-const {meshes,meta,atlas}=parseModel(readFileSync(file))
-if(!meta.static)throw Error('Expected a static BloodModel GLB')
-const views=angles.map(a=>bounds(meshes,a)),texture=pixels(atlas)
-const scale=min(...views.map(v=>min((H-54*S)/v.height,(W-34*S)/v.width)))
-const rows=Buffer.alloc(stride*H/S)
-views.forEach((v,i)=>paint(raster(meshes,texture,v,scale),H/2+scale*v.height/2,rows,i))
-writeFileSync(out,png(angles.length*W/S,H/S,rows))
-console.log(out)
+export function renderProof(frames,atlas,compact=false){
+  const views=frames.map(({meshes,angle})=>bounds(meshes,angle)),texture=pixels(atlas)
+  const scale=min(...views.map(v=>min((H-54*S)/v.height,(W-34*S)/v.width)))
+  const width=frames.length*W/S,height=H/S,stride=1+3*width
+  const rows=Buffer.alloc(stride*height)
+  views.forEach((v,i)=>paint(raster(frames[i].meshes,texture,v,scale),H/2+scale*v.height/2,rows,i,stride))
+  if(!compact)return png(width,height,rows)
+  const small=Buffer.alloc((1+3*width/2)*height/2)
+  for(let y=0;y<height;y+=2)for(let x=0;x<width;x+=2)for(let k=0;k<3;k++){
+    const p=y*stride+1+3*x+k
+    small[(y/2)*(1+3*width/2)+1+3*x/2+k]=round((rows[p]+rows[p+3]+rows[p+stride]+rows[p+stride+3])/4)
+  }
+  return png(width/2,height/2,small)
+}
+
+if(import.meta.main){
+  const [file,target]=process.argv.slice(2)
+  if(!file||!/\.glb$/i.test(file))throw Error('Usage: node tools/cast_proof.mjs model.glb [out.png]')
+  const out=target||file.slice(0,-4)+'.proof.png'
+  if(!/\.png$/i.test(out))throw Error('Expected a PNG output')
+  const {meshes,meta,atlas}=parseModel(readFileSync(file))
+  if(!meta.static)throw Error('Expected a static BloodModel GLB')
+  writeFileSync(out,renderProof(angles.map(angle=>({meshes,angle})),atlas))
+  console.log(out)
+}

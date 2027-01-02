@@ -1,0 +1,141 @@
+namespace bloodmodel
+
+// Diagnostics are proxies on the supplied front camera. Keep independent
+// artist review separate, particularly for the unobserved side and back.
+@derive(std.Json)
+pub struct NpcReview {
+    silhouette:f32
+    paint_error:f32
+    face_error:f32
+    isolated_boxes:u64
+    thin_masses:u64
+    eyes:u64
+    mouth:bool
+    loss:f32
+    flags:Vec<str>
+}
+@derive(std.Json)
+pub struct NpcSearch {
+    candidates:Vec<NpcReview>
+    selected:u64
+}
+
+priv fn npc_review(s:Scene,pic:image.Image,g:Grid,m:NpcMap)->NpcReview {
+    let colors:Vec<u32>=Vec.filled(g.mask.len(),0)
+    let depth=raster_depth(s,g,mut colors)
+    let present=Vec.filled(g.mask.len(),false)
+    let error=0.0f32
+    let eye_error=0.0f32
+    let count=0u64
+    let eyes=0u64
+    for y in 1..(g.h-1) {
+        for x in 1..(g.w-1) {
+            let i=y*g.w+x
+            present[i]=depth[i]> -1.0e25
+            if !g.mask[i] {continue}
+            let u=(x.to_f32()-0.5)*g.step
+            let v=(y.to_f32()-0.5)*g.step
+            let c=channels(swatch(pic,std.num.min(pic.w.to_u64()-1,u.to_u64()),std.num.min(pic.h.to_u64()-1,v.to_u64())))
+            let delta=c.sub(channels(colors[i]))
+            let e=if present[i] {(delta.x.abs()+delta.y.abs()+delta.z.abs())/765.0} else {1.0f32}
+            error+=e
+            count+=1
+            if (u-m.eye_cx).abs()<1.85*m.eye_dx && (v-m.eye_y).abs()<0.82*m.eye_dx {
+                eye_error+=e
+                eyes+=1
+            }
+        }
+    }
+    let r=NpcReview {silhouette:overlap(g,present).after,paint_error:error/std.num.max(1,count).to_f32(),
+        face_error:eye_error/std.num.max(1,eyes).to_f32(),isolated_boxes:0,thin_masses:0,eyes:0,mouth:false,loss:0.0,flags:[]}
+    let boxes:Vec<NpcSpan>=[]
+    let h=(m.bottom-m.top)*s.scale
+    for p in s.parts {
+        let a=npc_empty()
+        for v in p.points {a.lo=a.lo.min(v);a.hi=a.hi.max(v)}
+        boxes.push(a)
+        let span=a.hi.sub(a.lo)
+        if span.x>0.22*h && span.y>0.16*h && span.z<0.12*span.x {r.thin_masses+=1}
+        if p.name.starts_with("Eye") || p.name.starts_with("eye") {r.eyes+=1}
+        if p.name.starts_with("Mouth") || p.name.starts_with("smile") {r.mouth=true}
+    }
+    for i in 0..boxes.len() {
+        let touching=false
+        for j in 0..boxes.len() {
+            if i==j {continue}
+            let a=boxes[i]
+            let b=boxes[j]
+            let d=a.lo.sub(b.hi).max(b.lo.sub(a.hi)).max(math.Vec3.ZERO)
+            if d.length()<=0.003*h {touching=true;break}
+        }
+        if !touching && boxes.len()>1 {
+            r.isolated_boxes+=1
+            r.flags.push("Check attachment of ${s.parts[i].name}")
+        }
+    }
+    if r.eyes<2 {r.flags.push("Check missing eye geometry")}
+    if !r.mouth {r.flags.push("Check mouth or closed visor")}
+    if r.face_error>0.22 {r.flags.push("High face color error")}
+    if r.thin_masses>0 {r.flags.push("Check flattened masses in profile")}
+    if r.silhouette<0.9 {r.flags.push("Check missing or excess outline")}
+    r.loss=0.43*(1.0-r.silhouette)+0.29*r.paint_error+0.20*r.face_error+
+        0.024*std.num.min(4,r.isolated_boxes+r.thin_masses).to_f32()
+    if r.eyes<2 {r.loss+=0.065}
+    r
+}
+
+priv fn npc_stamp(mut recipe:Recipe,pic:image.Image,g:Grid,s:Scene,m:NpcMap,variant:u64) {
+    let no_color:Vec<u32>=[]
+    let depth=raster_depth(s,g,mut no_color)
+    let dx=m.eye_dx
+    if dx<1.0 {return}
+    for sign in [-1.0f32,1.0,0.0] {
+        let mouth=sign==0.0
+        let x=m.eye_cx+sign*dx
+        let y=if mouth {m.mouth_y} else {m.eye_y}
+        if x<0.0 || y<0.0 || x>=pic.w.to_f32() || y>=pic.h.to_f32() {continue}
+        let i=((y/g.step).to_u64()+1)*g.w+(x/g.step).to_u64()+1
+        if i>=depth.len() || depth[i]< -1.0e20 {continue}
+        let color=channels(swatch(pic,x.to_u64(),y.to_u64()))
+        let label=if mouth {"Mouth mark"} else if sign>0.0 {"EyeL iris"} else {"EyeR iris"}
+        let rx=dx*(if mouth {0.44f32} else {0.245f32})
+        let ry=dx*(if mouth {0.13f32} else if variant==2 {0.31f32} else {0.45f32})
+        let rz=0.14*dx
+        recipe.parts.push(Piece {name:label.clone(),kind:"oval",paint:[color.x.to_u32(),color.y.to_u32(),color.z.to_u32()],
+            rows:[[x,y,depth[i]-rz*0.18,rx,ry,rz]]})
+    }
+}
+
+priv fn npc_search(pic:image.Image,g:Grid,stem:str) -> Option<Scene> needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError} {
+    let m=npc_detect(pic,g)
+    text_file("$stem.components.json",std.json.encode(m))?
+    let log=NpcSearch {candidates:[],selected:0}
+    let best=canvas(pic,1.65)
+    let design=""
+    let loss=100.0f32
+    for variant in 0..4 {
+        let recipe=if variant==0 {
+            let .Some(draft)=interpret(pic,g,true) else {continue}
+            move draft
+        } else {npc_form(pic,g,m,variant-1)}
+        if recipe.parts.is_empty() {continue}
+        if variant!=0 {
+            let .Some(raw)=from_recipe(pic,std.json.encode(recipe)) else {continue}
+            npc_stamp(mut recipe,pic,g,raw,m,variant-1)
+        }
+        let text=std.json.encode(recipe)
+        let .Some(candidate)=from_recipe(pic,text) else {continue}
+        let review=npc_review(candidate,pic,g,m)
+        if review.loss<loss {
+            log.selected=log.candidates.len()
+            loss=review.loss
+            best=move candidate
+            design=text.clone()
+        }
+        log.candidates.push(move review)
+    }
+    if best.parts.is_empty() {return .None}
+    text_file("$stem.search.json",std.json.encode(log))?
+    text_file("$stem.design.json",design)?
+    .Some(move best)
+}

@@ -1,0 +1,152 @@
+namespace bloodmodel
+
+// Size in three orthogonal projections. Source tessellation is deliberately
+// absent from the score: an oversampled button should not starve a coat.
+priv fn npc_screen_weight(p:Part)->f32 {
+    if p.points.is_empty() {return 0.000001}
+    let lo=p.points[0]
+    let hi=lo
+    for v in p.points {
+        lo=lo.min(v)
+        hi=hi.max(v)
+    }
+    let span=hi.sub(lo)
+    let areas=span.x*span.y+span.y*span.z+span.x*span.z
+    let size=std.num.max(0.000001,areas.sqrt()+0.16*span.length())
+    let label=p.name
+    let boost:f32=if label.starts_with("Eye") || label.starts_with("Mouth") ||
+        label.starts_with("pupil") || label.starts_with("eye") || label.starts_with("smile") {2.6}
+        else if label.starts_with("Head") || label.starts_with("face") || label.starts_with("head") {1.35}
+        else if label.starts_with("Foot") || label.starts_with("Hand") {1.15}
+        else {1.0}
+    size*boost
+}
+
+// Run before binding or projecting textures. No part may disappear, change
+// order, or borrow a neighbour's weights. A locked part failed the geometry
+// checks or exhausted all legal edge collapses. Charge its *actual* cost on
+// subsequent rounds and recover the difference from the adjustable parts.
+pub fn npc_budget(mut s:Scene,target:u64)->u64 {
+    let total=0u64
+    for p in s.parts {total+=p.indices.len()/3}
+    if target==0 || total<=target {return total}
+    let n=s.parts.len()
+    let weight:Vec<f32> = []
+    let floor:Vec<u64> = []
+    let locked=Vec.filled(n,false)
+    let base=if target>=24*n {16u64} else {12u64}
+    for p in s.parts {
+        weight.push(npc_screen_weight(p))
+        let face=p.name.starts_with("Eye") || p.name.starts_with("Mouth") ||
+            p.name.starts_with("pupil") || p.name.starts_with("eye")
+        let minimum=if face && target>=32*n {24u64} else {base}
+        floor.push(std.num.min(p.indices.len()/3,minimum))
+    }
+    for pass in 0..6 {
+        let lower=0.0f32
+        let upper=0.0f32
+        let fixed=0u64
+        for i in 0..n {
+            let faces=s.parts[i].indices.len()/3
+            if locked[i] {fixed+=faces}
+            else {upper=std.num.max(upper,faces.to_f32()/weight[i])}
+        }
+        if upper==0.0 {break}
+        for step in 0..40 {
+            let mid=(lower+upper)*0.5
+            let used=fixed
+            for i in 0..n {
+                if !locked[i] {used+=lod_quota(s.parts[i].indices.len()/3,weight[i],mid,floor[i])}
+            }
+            if used>target {upper=mid} else {lower=mid}
+        }
+        total=0
+        for i in 0..n {
+            let before=s.parts[i].indices.len()/3
+            if !locked[i] {
+                let goal=lod_quota(before,weight[i],lower,floor[i])
+                if goal<before {
+                    lod_reduce_mode(mut s.parts[i],goal,true)
+                    if s.parts[i].indices.len()/3>goal {locked[i]=true}
+                }
+            }
+            total+=s.parts[i].indices.len()/3
+        }
+        if total<=target || lower==0.0 {break}
+    }
+    total
+}
+
+test "NPC budget favors eyes and keeps source normals and part order" {
+    let s=Scene {width:100.0,height:100.0,scale:0.01}
+    s.oval("Eye pupil",0x113344,30.0,50.0,0.0,10.0,12.0,8.0)
+    s.oval("Body pin",0xff0011,70.0,50.0,0.0,10.0,12.0,8.0)
+    assert npc_budget(mut s,0)==1920
+    let raw=s.parts[0].normals()
+    let points=s.parts[0].points.clone()
+    s.parts[0].baked_normals=raw.clone()
+    let kept=npc_budget(mut s,256)
+    assert kept<=256 && kept>=252
+    assert s.parts.len()==2 && s.parts[0].name=="Eye pupil"
+    assert s.parts[0].indices.len()>s.parts[1].indices.len()
+    for part in s.parts {
+        assert part.valid() && lod_closed(part.indices,part.points.len())
+        assert part.baked_normals.len()==part.points.len()
+    }
+    for i in 0..s.parts[0].points.len() {
+        let found=false
+        for j in 0..points.len() {
+            if points[j].sub(s.parts[0].points[i]).length_sq()==0.0 {
+                assert raw[j].sub(s.parts[0].baked_normals[i]).length_sq()==0.0
+                found=true
+                break
+            }
+        }
+        assert found
+    }
+}
+
+test "NPC budget redistributes around open seams and reports impossible targets" {
+    let s=Scene {width:100.0,height:100.0,scale:0.01}
+    let seam=Part {name:"Body seam",color:0x113344}
+    for i in 0..40 {
+        let x=i.to_f32()*0.001
+        seam.points.push(math.Vec3.new(x,0.0,0.0))
+        seam.points.push(math.Vec3.new(x+0.0004,0.0,0.0))
+        seam.points.push(math.Vec3.new(x,0.0003,0.0))
+        seam.tri(i*3,i*3+1,i*3+2)
+    }
+    s.parts.push(move seam)
+    s.oval("Head shell",0x222222,50.0,50.0,0.0,21.0,18.0,17.0)
+    let kept=npc_budget(mut s,160)
+    assert kept>=158 && kept<=160
+    assert s.parts[0].indices.len()==120 && s.parts.len()==2
+    assert npc_budget(mut s,4)>=52 && s.parts[1].valid()
+}
+
+test "NPC batching preserves the paint and bone at each reduced vertex" {
+    let s=Scene {width:100.0,height:100.0,scale:0.01}
+    s.oval("ArmL upper",0xff0000,65.0,48.0,0.0,7.0,11.0,6.0)
+    s.oval("ArmR upper",0x0000ff,35.0,48.0,0.0,7.0,11.0,6.0)
+    let separation=isolate_contacts(s)
+    assert npc_budget(mut s,256)<=256
+    let n=s.parts[0].points.len()
+    let count=n+s.parts[1].points.len()
+    let r=Armature {}
+    r.joints.push(Joint {name:"Left",parent:0,rest:math.Vec3.ZERO,kind:"bone"})
+    r.joints.push(Joint {name:"Right",parent:0,rest:math.Vec3.X,kind:"bone"})
+    for i in 0..2 {
+        let inf=Influence {ids:[i,0,0,0],weights:[1.0,0.0,0.0,0.0]}
+        r.skin.push(Vec.filled(s.parts[i].points.len(),inf))
+    }
+    group_draws(mut s,mut r,separation)
+    assert s.parts.len()==1 && r.skin.len()==1
+    assert s.parts[0].valid() && s.parts[0].colors.len()==count
+    assert r.skin[0].len()==count
+    for j in 0..count {
+        let col=s.parts[0].colors[j]
+        assert r.skin[0][j].weights[0]==1.0
+        if j<n {assert col.x==255.0 && col.z==0.0 && r.skin[0][j].ids[0]==0}
+        else {assert col.x==0.0 && col.z==255.0 && r.skin[0][j].ids[0]==1}
+    }
+}

@@ -87,6 +87,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     }
     if mode=="plan" {
         let .Some(grid)=study(pic,mask_path,stem)? else {return 2}
+        text_file("$stem.components.json",std.json.encode(npc_detect(pic,grid)))?
         write_plan(pic,grid,stem)?
         return 0
     }
@@ -115,6 +116,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         }
     }
     let scene = match args[1] {
+        "npc" => {
+            let .Some(g)=study(pic,mask_path,stem)? else {return 2}
+            let .Some(model)=npc_search(pic,g,stem)? else {return 2}
+            move model
+        },
         "auto" => cutout(pic)?,
         "creature" => {
             let .Some(grid)=study(pic,mask_path,stem)? else {return 2}
@@ -244,6 +250,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     } else if !mode.is_empty() {
         let .Some(g) = study(pic, mask_path, stem)? else { return 2 }
         measure(mut scene, g, mode == "fit", stem)?
+        if review {
+            text_file("$stem.quality.json",std.json.encode(npc_review(scene,pic,g,npc_detect(pic,g))))?
+        }
     }
     if facial && argc!=10 {face_normals(mut scene)}
     if review || facial {face_audit(scene,stem)?}
@@ -252,7 +261,9 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
     let separate:Vec<bool> = if batch {isolate_contacts(scene)} else {[]}
     let spec = RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
     if has_rig {
-        if rig_arg=="assembly" {
+        if rig_arg=="npc" {
+            spec=npc_rig(scene)
+        } else if rig_arg=="assembly" {
             spec=assembly_rig(scene)
         } else if rig_arg=="auto" {
             spec = draft_skeleton(scene)
@@ -286,7 +297,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
         // A baked source stays in profile space until every level has UVs.
         for level in [32000u64,6000] {
             let reduced=source.clone()
-            let kept=optimize_lod(mut reduced,level)
+            let kept=if rig_arg=="npc" {npc_budget(mut reduced,if level==32000 {12000} else {4000})} else {optimize_lod(mut reduced,level)}
             let name=if level==32000 {"$stem.game"} else {"$stem.distance"}
             if kept>level {std.sys.Stdio.eprintln("Kept $kept triangles to preserve closed geometry. Requested $level.")}
             for part in reduced.parts {if !part.valid() {return 2}}
@@ -318,7 +329,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std
             return 2
         }
         std.sys.Stdio.write_out("${rig.joints.len()} joints   ${rig.links.len()} constraints   ${rig.clips.len()} clips\n")?
-        if detail || rig_arg=="auto" || rig_arg=="assembly" || !speech.is_empty() { text_file("$stem.rig.json",std.json.encode(spec))? }
+        if detail || rig_arg=="auto" || rig_arg=="assembly" || rig_arg=="npc" || !speech.is_empty() { text_file("$stem.rig.json",std.json.encode(spec))? }
         shade_face(mut scene)
         rig.ground=ground.clone()
         final_mesh(scene,rig,batch,separate)

@@ -5,6 +5,10 @@ export function npc(id,metres=1.65,{width=440,height=560,origin=width/2,top=24}=
  const name=typeof id==='string'?id:'npc'+String(id).padStart(2,'0'),f='generated/'+name,p='references/'+name+'.png',file='designs/'+name+'.json'
  if(!/^[a-z0-9_-]+$/i.test(name))throw Error('Invalid model name')
  const m=model({width,height,metres,origin:220})
+ let prefix=''
+ const group=role=>{prefix=role?role+' ':''}
+ const push=m.parts.push.bind(m.parts)
+ m.parts.push=part=>push({...part,name:prefix+part.name})
  const color=c=>parseInt(c,16), pair=fn=>[-1,1].forEach(fn)
  const O=(n,c,x,y,z,w,h,d=w)=>m.oval(n,color(c),x,y+24,z,w,h,d)
  const B=(n,c,x,y,z,w,h,d,r=0,t=0)=>m.block(n,color(c),x,y+24,z,w,h,d,r,t)
@@ -80,6 +84,12 @@ export function npc(id,metres=1.65,{width=440,height=560,origin=width/2,top=24}=
      return [X,Y+24,surface(X,Y)+.8]
    })))
  }
+  function drape(n,c,y,w,d,fall,height,start=.02){
+  m.rings(n,color(c),[-1,-.75,.75,1].map(v=>m.sequence(56,i=>{
+    let a=i*Math.PI/28,k=(Math.abs(v)==1?.95:1)
+    return [w*Math.sin(a)*k,24+y+v*height/2+fall*Math.cos(a),d*Math.cos(a)*k]
+  })))
+ }
  const finish=()=>{
   const offset=origin-220+(typeof id==='number'?[0,0,-2,20,6,0,-5,-1,7,1,-4][id]||0:0)
   for(const part of m.parts)for(const row of part.rows){
@@ -93,5 +103,6 @@ export function npc(id,metres=1.65,{width=440,height=560,origin=width/2,top=24}=
   build(f)
   if(existsSync('tools/cast_proof.mjs'))run(process.execPath,['tools/cast_proof.mjs',f+'.glb'],{stdio:'inherit'})
  }
- return {O,B,T,M,L,S,A,shoe,pair,finish,dome,spot,wrap,lens,zig,mantle,band,stone,marking}
+ return {O,B,T,M,L,S,A,shoe,pair,finish,dome,spot,wrap,lens,zig,mantle,band,stone,marking,group,drape}
 }
+

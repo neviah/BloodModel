@@ -198,3 +198,6 @@ Unix positional arguments are `IMAGE DESIGN MODE MASK SIDE BACK TEXTURE SIDE_MAS
 ## Credits and license
 
 BloodModel is an independent project inspired by [Anime Pilot](https://github.com/andrewtdiz/anime-pilot). Original code is [MIT licensed](LICENSE). The examples use original characters and a [public-domain photograph from The Met](https://www.metmuseum.org/art/collection/search/46380). The Windows build includes [Blood notices](licenses/blood/THIRD-PARTY-NOTICES.md). Optional [TensorFlow.js](https://github.com/tensorflow/tfjs) and [MoveNet](https://www.tensorflow.org/hub/tutorials/movenet) files are downloaded separately and retain their own terms. Supply artwork you have permission to use.
+
+See [NPC trials](NPC.md) for experimental automatic modeling, game meshes and animation.
+

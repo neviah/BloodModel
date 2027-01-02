@@ -1,0 +1,221 @@
+namespace bloodmodel
+
+// All landmarks use source pixel space, including on a reduced study grid.
+// right and bottom are exclusive. eye_score measures contrast, not probability.
+@derive(std.Json)
+pub struct NpcMap {
+    left:f32
+    top:f32
+    right:f32
+    bottom:f32
+    cx:f32
+    chin:f32
+    shoulder:f32
+    hip:f32
+    ankle:f32
+    eye_y:f32
+    eye_dx:f32
+    eye_cx:f32
+    eye_score:f32
+    mouth_y:f32
+    head_rx:f32
+    leg_dx:f32
+    gap_y:f32
+    crown_end:f32
+    arm_gap_y:f32
+}
+
+// Reward vertical marks with similar contrast on both sides. Comparing
+// against both flanks rejects a single hair or garment boundary. Reversing
+// the polarity also admits luminous eyes on a dark face.
+priv fn npc_eye_response(pic:image.Image,x:f32,y:f32,r:f32)->f32 {
+    let mark=0.0f32
+    let l=0.0f32
+    let h=0.0f32
+    for dy in [-0.68f32,0.0,0.68] {
+        let v=y+r*dy
+        mark+=face_value(pic,x,v)
+        l+=face_value(pic,x-r*1.62,v)
+        h+=face_value(pic,x+r*1.62,v)
+    }
+    let a=(l-mark)/3.0
+    let b=(h-mark)/3.0
+    if a*b<=0.0 {return 0.0}
+    if a<0.0 {std.num.max(a,b)} else {std.num.min(a,b)}
+}
+
+priv fn npc_locate_eyes(pic:image.Image,mut m:NpcMap,sections:Vec<Section>) {
+    let h=m.bottom-m.top
+    let face_h=m.chin-m.top
+    let radius=m.head_rx
+    let guess=m.chin-std.num.min(face_h*0.38,radius*0.70)
+    m.eye_y=guess
+    m.eye_dx=radius*0.36
+    let best=32.0f32
+    for row in sections {
+        let y=row.y
+        if y<m.top+face_h*0.33 || y>m.chin-face_h*0.105 || row.split {continue}
+        let central=0.5*(row.a+row.b)
+        // Search a short horizontal interval for asymmetry in headwear.
+        let drift=std.num.max(-radius*0.15,std.num.min(radius*0.15,central-m.cx))
+        for s in [-2.0f32,-1.0,0.0,1.0,2.0] {
+            let axis=m.cx+0.7*drift+s*radius*0.045
+            for k in 7..=24 {
+                let d=radius*k.to_f32()*0.025
+                for scale in [0.07f32,0.117,0.18] {
+                    let r=std.num.max(1.0,scale*radius)
+                    if r>d*0.60 || axis-d-1.7*r<row.a || axis+d+1.7*r>=row.b {continue}
+                    let a=npc_eye_response(pic,axis-d,y,r)
+                    let b=npc_eye_response(pic,axis+d,y,r)
+                    if a*b<=0.0 {continue}
+                    let contrast=std.num.min(a.abs(),b.abs())
+                    let bias=100.0*((y-guess)/face_h).abs()+70.0*(d/radius-0.37).abs()+s.abs()*4.0
+                    let score=contrast-bias
+                    if score<=best {continue}
+                    best=score
+                    m.eye_score=std.num.min(1.0,score/210.0)
+                    m.eye_cx=axis
+                    m.eye_dx=d
+                    m.eye_y=y
+                }
+            }
+        }
+    }
+    let reach=m.chin-m.eye_y
+    m.mouth_y=m.eye_y+reach*0.50
+    let dark=23.0f32
+    let dy=std.num.max(1.0,std.num.min(0.012*h,reach*0.14))
+    for i in 6..=15 {
+        let y=m.eye_y+reach*i.to_f32()*0.05
+        let sum=0.0f32
+        for t in [-0.19f32,0.0,0.19] {
+            let x=m.eye_cx+m.eye_dx*t
+            sum+=std.num.min(face_value(pic,x,y-dy),face_value(pic,x,y+dy))-face_value(pic,x,y)
+        }
+        if sum/3.0>dark {dark=sum/3.0;m.mouth_y=y}
+    }
+}
+
+// A change in the dominant colour across a horizontal band helps locate
+// collars and brim boundaries where there is no gap in the silhouette.
+priv fn npc_transition(pic:image.Image,x:f32,y:f32,w:f32,dy:f32)->f32 {
+    let sum=0.0f32
+    for t in [-0.6f32,-0.3,0.0,0.3,0.6] {
+        let u=std.num.max(0.0,std.num.min(pic.w.to_f32()-1.0,x+t*w)).to_u64()
+        let a=std.num.max(0.0,y-dy).to_u64()
+        let b=std.num.min(pic.h.to_f32()-1.0,y+dy).to_u64()
+        let c=channels(swatch(pic,u,a)).sub(channels(swatch(pic,u,b)))
+        sum+=c.x.abs()+c.y.abs()+c.z.abs()
+    }
+    sum/3825.0
+}
+
+pub fn npc_detect(pic:image.Image,grid:Grid)->NpcMap {
+    let info=scan(pic,grid,"components")
+    let l=info.bounds[0].to_f32()
+    let r=info.bounds[2].to_f32()
+    let t=info.bounds[1].to_f32()
+    let b=info.bounds[3].to_f32()
+    let h=std.num.max(1.0,b-t)
+    let w=std.num.max(1.0,r-l)
+    let axis=(l+r)*0.5
+    let total=0.0f32
+    let count=0.0f32
+    for line in info.strips {
+        if line.len()<4 || line[0].to_f32()<t+h*0.87 {continue}
+        total+=(line[1]+line[line.len()-2]).to_f32()*0.5
+        count+=1.0
+    }
+    if count>=2.0 {axis=total/count}
+    let m=NpcMap {left:l,right:r,top:t,bottom:b,cx:axis,eye_cx:axis,
+        chin:t+0.38*h,shoulder:t+0.43*h,hip:t+0.68*h,ankle:t+0.91*h,
+        eye_y:t+0.25*h,eye_dx:0.12*w,eye_score:0.0,mouth_y:t+0.32*h,
+        head_rx:0.36*w,leg_dx:0.16*w,gap_y:b,crown_end:t,arm_gap_y:b}
+    let rows:Vec<Section> = []
+    for line in info.strips {
+        if line.len()>=4 {rows.push(section_of(line,axis))}
+    }
+    let n=rows.len()
+    if n<24 || w<12.0 || h<24.0 {return move m}
+    let span=std.num.max(2,n/13)
+    let peak=0.0f32
+    let best=0.0f32
+    for i in span..(n*67/100) {
+        let row=rows[i]
+        let width=row.r-row.l
+        let upper=rows[i-span]
+        let lower=rows[i+span]
+        peak=std.num.max(peak,upper.r-upper.l)
+        let v=(row.y-t)/h
+        if v<0.28 || row.split || width<0.065*h || peak<0.18*w {continue}
+        // A thin band above a large face often belongs to a crown or hat.
+        if width<0.52*w && lower.r-lower.l>1.35*width && v<0.38 {continue}
+        let taper=(peak-width)/w
+        let valley=(upper.r-upper.l+lower.r-lower.l-2.0*width)/w
+        let edge=npc_transition(pic,axis,row.y,width*0.35,0.018*h)
+        let score=0.48*taper+0.62*valley+0.39*edge-0.50*(v-0.43).abs()
+        if score>best {
+            best=score
+            m.chin=row.y
+        }
+    }
+    m.shoulder=m.chin+0.046*h
+    let head_width=0.0f32
+    let gap=0u64
+    let arms=0u64
+    let ankle_width=w
+    for i in 0..n {
+        let row=rows[i]
+        let v=(row.y-t)/h
+        if row.y<m.chin && row.y>t+(m.chin-t)*0.36 && !row.split {
+            head_width=std.num.max(head_width,row.b-row.a)
+        }
+        if row.y>m.shoulder && !row.split && row.a-row.l>0.035*h && row.r-row.b>0.035*h {
+            arms+=1
+            if arms==3 && m.arm_gap_y==b {m.arm_gap_y=rows[i-2].y}
+        } else {arms=0}
+        if v<0.51 || row.y<m.shoulder+h*0.10 {continue}
+        if row.split && row.a>row.l && row.b<row.r && row.b-row.a>=0.01*w {
+            gap+=1
+            if gap==3 && m.gap_y==b {m.gap_y=rows[i-2].y}
+            if v>0.81 && v<0.96 && row.r-row.l<ankle_width {
+                ankle_width=row.r-row.l
+                m.ankle=row.y
+                m.leg_dx=(row.b+row.r-row.a-row.l)*0.25
+            }
+        } else {gap=0}
+    }
+    if head_width>0.1*w {m.head_rx=head_width*0.5}
+    m.hip=std.num.max(m.shoulder+0.10*h,std.num.min(t+0.81*h,m.gap_y-0.055*h))
+    if m.gap_y==b {m.hip=m.shoulder+(m.ankle-m.shoulder)*0.53}
+    m.ankle=std.num.max(m.hip+0.05*h,m.ankle)
+    npc_locate_eyes(pic,mut m,rows)
+    let crown=0.16f32
+    for row in rows {
+        if row.y<t+0.08*h || row.y>m.eye_y-m.eye_dx*0.6 || row.split {continue}
+        let diff=npc_transition(pic,m.eye_cx,row.y,m.head_rx,0.015*h)
+        if diff>crown {m.crown_end=row.y;crown=diff}
+    }
+    move m
+}
+
+test "cartoon detector separates neck, mirrored eyes and offset stance" {
+    let pic=image.Image {w:160,h:200,pixels:Vec.filled(160*200*4,255)}
+    let g=grid_for(pic,1024.0)
+    for y in 8..192 {
+        for x in 17..121 {
+            let head=y<83
+            let eyes=y>=51 && y<63 && ((x>=46 && x<56) || (x>=82 && x<92))
+            if y>=83 && y<90 && (x<55 || x>=83) {continue}
+            if y>=137 && ((x>=61 && x<77) || x<35 || x>=103) {continue}
+            let index=(y*160+x)*4
+            let shade:u8=if eyes {20} else if head {213} else {90}
+            for j in 0..3 {pic.pixels[index+j]=shade}
+        }
+    }
+    assert segment(mut g,pic,675.0,false)
+    let m=npc_detect(pic,g)
+    assert (m.cx-69.0).abs()<1.0 && m.chin>80.0 && m.chin<91.0
+    assert m.eye_score>0.4 && (m.eye_y-57.0).abs()<7.0 && (m.eye_dx-18.0).abs()<5.0
+    assert m.gap_y>=137.0 && m.gap_y<141.0 && m.hip<m.gap_y && m.ankle>m.hip
+}

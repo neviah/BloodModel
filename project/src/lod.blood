@@ -159,7 +159,14 @@ priv fn lod_volume(p: Part) -> f32 {
 }
 
 priv fn lod_reduce(mut p: Part, target: u64) {
-    if p.indices.len()/3 <= target || !p.baked_normals.is_empty() || !p.valid() { return }
+    lod_reduce_mode(mut p,target,false)
+}
+
+// NPC budgets may retain the original shading field on surviving endpoints.
+// Other LOD users keep recalculated normals and the original seam policy.
+priv fn lod_reduce_mode(mut p: Part, target: u64, transfer: bool) {
+    if p.indices.len()/3 <= target || (!transfer && !p.baked_normals.is_empty()) || !p.valid() { return }
+    if !p.baked_normals.is_empty() && p.baked_normals.len()!=p.points.len() {return}
     let n = p.points.len()
     if !lod_closed(p.indices, n) { return }
     let ids = p.indices.clone()
@@ -168,17 +175,23 @@ priv fn lod_reduce(mut p: Part, target: u64) {
     }
     if ids.len() == p.indices.len() { return }
     let reduced = Part { name: p.name.clone(), color: p.color, finish: p.finish, roughness: p.roughness, metal: p.metal }
+    let old:Vec<math.Vec3> = if transfer {p.normals()} else {[]}
+    let field:Vec<math.Vec3> = []
     let map = Vec.filled(n,n)
     for i in ids {
         if map[i] == n {
             map[i] = reduced.points.len()
             reduced.points.push(p.points[i])
+            if transfer {field.push(old[i])}
             if !p.uv.is_empty() { reduced.uv.push(p.uv[i]) }
             if !p.colors.is_empty() { reduced.colors.push(p.colors[i]) }
         }
         reduced.indices.push(map[i])
     }
+    // Verify the geometric normals too. A transferred normal must never hide
+    // a cancellation caused by invalid or collapsed triangles.
     if !reduced.valid() || !lod_closed(reduced.indices,reduced.points.len()) { return }
+    if transfer {reduced.baked_normals=move field}
     if (lod_volume(reduced) > 0.0) != (lod_volume(p) > 0.0) { return }
     p = move reduced
 }

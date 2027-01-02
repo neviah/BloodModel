@@ -1,0 +1,271 @@
+namespace bloodmodel
+
+// Cartoon bodies have highly variable head-to-hip ratios. Collect bounds
+// by assembly before placing pivots. The same procedure works on a segmented
+// drawing or on rigid labels supplied by an author. L is picture right.
+@derive(Copy)
+priv struct NpcSpan {
+    lo:math.Vec3
+    hi:math.Vec3
+}
+
+priv fn npc_empty() -> NpcSpan {
+    NpcSpan {lo:math.Vec3.splat(1.0e20),hi:math.Vec3.splat(-1.0e20)}
+}
+
+priv fn npc_join(a:NpcSpan,b:NpcSpan) -> NpcSpan {
+    NpcSpan {lo:a.lo.min(b.lo),hi:a.hi.max(b.hi)}
+}
+
+priv fn npc_mid(a:NpcSpan,t:f32)->math.Vec3 {
+    let p=line(a.lo,a.hi,0.5)
+    p.y=a.lo.y+(a.hi.y-a.lo.y)*t
+    p
+}
+
+priv fn npc_limit(v:f32,lo:f32,hi:f32) -> f32 {
+    std.num.min(hi,std.num.max(lo,v))
+}
+
+// 0 torso, 1 head, 2/3 arm, 4/5 hand, 6/7 leg, 8/9 foot,
+// 10 mouth, 11/12 eye. Exact semantic prefixes always beat spatial guesses.
+priv fn npc_label(n:str,left:bool)->u64 {
+    let i=0u64
+    for label in ["Body","Head","ArmL","ArmR","HandL","HandR","LegL","LegR","FootL","FootR","Mouth","EyeL","EyeR"] {
+        if n==label || n.starts_with("$label ") {return i}
+        i+=1
+    }
+    let side=if left {0u64} else {1u64}
+    for word in ["Eye","eye","Pupil","pupil","Iris","iris","lash","glint"] {
+        if n==word || n.starts_with("$word ") {return 11+side}
+    }
+    for word in ["Mouth","Smile","smile","mouth","lip","tongue"] {
+        if n==word || n.starts_with("$word ") {return 10}
+    }
+    for word in ["Hair","Crown","Ear","hair","hat","nose","brow","face","cheek","head","ear","helmet","fringe"] {
+        if n==word || n.starts_with("$word ") {return 1}
+    }
+    for word in ["Sleeve","Arm","arm","sleeve","cuff","shoulder","bracer"] {
+        if n==word || n.starts_with("$word ") {return 2+side}
+    }
+    for word in ["Mitten","Hand","finger","hand","thumb","glove","mitten"] {
+        if n==word || n.starts_with("$word ") {return 4+side}
+    }
+    for word in ["Leg","leg","sock","greave","shin","thigh"] {
+        if n==word || n.starts_with("$word ") {return 6+side}
+    }
+    for word in ["Boot","Toe","boot","shoe","sole","foot","toe","lace"] {
+        if n==word || n.starts_with("$word ") {return 8+side}
+    }
+    13
+}
+
+priv fn npc_clips(mut r:RigSpec,h:f32,leg:f32) {
+    let strength=npc_limit(leg/h*2.4,0.43,0.87)
+    r.clips.push(ClipSpec {name:"Idle",style:"idle",seconds:3.2,intensity:0.54,wind:0.0,tracks:[]})
+    for run in [false,true] {
+        let c=ClipSpec {name:if run {"Run"} else {"Walk"},style:if run {"run"} else {"walk"},
+            seconds:if run {0.8} else {1.2},intensity:strength*(if run {1.0} else {0.84}),wind:0.0,tracks:[]}
+        // The source pose already leaves the hands outside the hips.
+        // Cancel the generic human gait's inward arm bias on wide jackets.
+        for side in [".L",".R"] {
+            let z=if side==".L" {10.0f32} else {-10.0f32}
+            c.tracks.push(MotionTrack {joint:"UpperArm$side",frames:[
+                [0.0,0.0,0.0,z,0.0,0.0,0.0],[1.0,0.0,0.0,z,0.0,0.0,0.0]]})
+        }
+        r.clips.push(move c)
+    }
+    // An in-place right jab with wind-up and recoil. No root displacement.
+    let attack=ClipSpec {name:"Combat",style:"custom",seconds:1.0,intensity:1.0,wind:0.0,tracks:[]}
+    attack.tracks.push(MotionTrack {joint:"UpperArm.R",frames:[
+        [0.0,0.0,0.0,0.0,0.0,0.0,0.0],[0.23,18.0,0.0,-9.0,0.0,0.0,0.0],
+        [0.42,-71.0,10.0,6.0,0.0,0.0,0.0],[0.51,-67.0,8.0,6.0,0.0,0.0,0.0],
+        [0.72,-8.0,-5.0,-7.0,0.0,0.0,0.0],[1.0,0.0,0.0,0.0,0.0,0.0,0.0]]})
+    attack.tracks.push(MotionTrack {joint:"Forearm.R",frames:[
+        [0.0,0.0,0.0,0.0,0.0,0.0,0.0],[0.23,-58.0,0.0,0.0,0.0,0.0,0.0],
+        [0.42,-8.0,0.0,0.0,0.0,0.0,0.0],[0.70,-52.0,0.0,0.0,0.0,0.0,0.0],
+        [1.0,0.0,0.0,0.0,0.0,0.0,0.0]]})
+    attack.tracks.push(MotionTrack {joint:"Spine",frames:[
+        [0.0,0.0,0.0,0.0,0.0,0.0,0.0],[0.23,-3.0,-12.0,1.0,0.0,0.0,0.0],
+        [0.42,6.0,17.0,-3.0,0.0,0.0,0.0],[0.72,0.0,-4.0,0.0,0.0,0.0,0.0],
+        [1.0,0.0,0.0,0.0,0.0,0.0,0.0]]})
+    gesture(mut attack,"Forearm.L",-47.0,0.0,4.0,0.0)
+    gesture(mut attack,"Head",-3.0,-9.0,0.0,1.0)
+    r.clips.push(move attack)
+    // Silent conversational gesture. A distinct mouth plate can articulate
+    // without opening a seam in the head or translating the entire muzzle.
+    let talk=ClipSpec {name:"Dialogue",style:"idle",seconds:3.0,intensity:0.42,wind:0.0,tracks:[]}
+    gesture(mut talk,"UpperArm.L",-13.0,-8.0,10.0,4.0)
+    gesture(mut talk,"Forearm.L",-43.0,0.0,3.0,3.0)
+    gesture(mut talk,"Head",2.0,-5.0,-2.0,3.0)
+    if has_joint(r,"Mouth") {
+        let keys:Vec<Vec<f32>>=[]
+        let i=0u64
+        for amount in [0.0f32,0.3,0.9,0.0,0.7,0.1,1.0,0.0,0.0,0.6,0.0,0.8,0.3,1.0,0.0,0.2,0.0] {
+            keys.push([i.to_f32()/16.0,amount*3.0,0.0,0.0,0.0,amount*h*0.003,0.0])
+            i+=1
+        }
+        talk.tracks.push(MotionTrack {joint:"Mouth",frames:move keys})
+    }
+    r.clips.push(move talk)
+}
+
+pub fn npc_rig(s:Scene) -> RigSpec {
+    let r=RigSpec {joints:[],bindings:[],links:[],colliders:[],clips:[]}
+    if s.parts.is_empty() {return move r}
+    let all=npc_empty()
+    let boxes:Vec<Bounds>=[]
+    for p in s.parts {
+        let b=picture_bounds(s,p)
+        boxes.push(b)
+        all=npc_join(all,NpcSpan {lo:b.lo,hi:b.hi})
+    }
+    let h=std.num.max(1.0,all.hi.y-all.lo.y)
+    let mid=npc_mid(all,0.5).x
+    let torso=npc_empty()
+    for i in 0..s.parts.len() {
+        let n=s.parts[i].name
+        if n=="Body" || n.starts_with("Body ") || n=="Torso" {
+            torso=npc_join(torso,NpcSpan {lo:boxes[i].lo,hi:boxes[i].hi})
+        }
+    }
+    if torso.hi.x>torso.lo.x {mid=npc_mid(torso,0.5).x}
+    let groups=Vec.filled(13,npc_empty())
+    let labels:Vec<u64>=[]
+    for i in 0..s.parts.len() {
+        let b=boxes[i]
+        let left=b.center.x>=mid
+        let j=npc_label(s.parts[i].name,left)
+        if j==13 {
+            let side=if left {0u64} else {1u64}
+            let y=(b.center.y-all.lo.y)/h
+            let x=(b.center.x-mid).abs()/h
+            j=if y<0.37 {1u64}
+              else if x>0.14 && y<0.75 && b.size.x<0.28*h {2+side}
+              else if y>0.73 && x>0.02 && b.size.x<0.32*h {6+side}
+              else {0u64}
+        }
+        groups[j]=npc_join(groups[j],NpcSpan {lo:b.lo,hi:b.hi})
+        labels.push(j)
+    }
+    let arm=npc_join(groups[2],groups[3])
+    let legs=npc_join(groups[6],groups[7])
+    let feet=npc_join(groups[8],groups[9])
+    let desired=if legs.hi.y>legs.lo.y {npc_mid(legs,0.09).y}
+        else if feet.hi.y>feet.lo.y {feet.lo.y-0.11*h}
+        else if groups[0].hi.y>groups[0].lo.y {npc_mid(groups[0],0.87).y}
+        else {all.lo.y+0.66*h}
+    let hip=npc_limit(desired,all.lo.y+0.40*h,all.hi.y-0.10*h)
+    let cuff=if feet.hi.y>feet.lo.y {npc_mid(feet,0.44).y} else {all.hi.y-h*0.06}
+    let ankle=npc_limit(cuff,hip+0.05*h,all.hi.y-0.02*h)
+    let upper=if arm.hi.y>arm.lo.y {npc_mid(arm,0.13).y} else {hip-0.26*h}
+    let shoulder=npc_limit(upper,all.lo.y+h*0.15,hip-0.06*h)
+    let neck=if groups[1].hi.y>groups[1].lo.y {npc_mid(groups[1],0.92).y} else {shoulder-h*0.05}
+    let root=math.Vec3.new(mid,hip,0.0)
+    let chest=math.Vec3.new(mid,shoulder,0.0)
+    place(mut r,"Hips","",root,"bone")
+    place(mut r,"Spine","Hips",line(root,chest,0.33),"bone")
+    place(mut r,"Chest","Spine",chest,"bone")
+    place(mut r,"Head","Chest",math.Vec3.new(mid,npc_limit(neck,shoulder-h*0.15,shoulder),0.0),"bone")
+    if groups[10].hi.y>groups[10].lo.y {place(mut r,"Mouth","Head",npc_mid(groups[10],0.5),"bone")}
+    for i in 0..2 {
+        let suffix=if i==0 {".L"} else {".R"}
+        let sign=if i==0 {1.0f32} else {-1.0f32}
+        let a=groups[2+i]
+        let hand=groups[4+i]
+        let leg=groups[6+i]
+        let shoe=groups[8+i]
+        let eye=groups[11+i]
+        let top=math.Vec3.new(mid+sign*h*0.10,shoulder,0.0)
+        let wrist=math.Vec3.new(mid+sign*h*0.18,hip,0.0)
+        if a.hi.y>a.lo.y {
+            top.x=a.lo.x+(a.hi.x-a.lo.x)*(if i==0 {0.33f32} else {0.67f32})
+            top.z=npc_mid(a,0.5).z
+            wrist=npc_mid(a,0.88)
+            wrist.x+=sign*(a.hi.x-a.lo.x)*0.19
+        }
+        if hand.hi.y>hand.lo.y {wrist=npc_mid(hand,0.17)}
+        wrist.y=std.num.max(wrist.y,top.y+0.045*h)
+        let thigh=math.Vec3.new(mid+sign*0.06*h,hip,0.0)
+        if leg.hi.y>leg.lo.y {thigh.x=npc_mid(leg,0.5).x}
+        else if shoe.hi.y>shoe.lo.y {thigh.x=npc_mid(shoe,0.5).x}
+        let foot=math.Vec3.new(thigh.x,ankle,0.0)
+        if shoe.hi.y>shoe.lo.y {foot.x=npc_mid(shoe,0.5).x}
+        place(mut r,"UpperArm$suffix","Chest",top,"bone")
+        place(mut r,"Forearm$suffix","UpperArm$suffix",line(top,wrist,0.51),"bone")
+        place(mut r,"Hand$suffix","Forearm$suffix",wrist,"bone")
+        place(mut r,"Thigh$suffix","Hips",thigh,"bone")
+        place(mut r,"Shin$suffix","Thigh$suffix",line(thigh,foot,0.5),"bone")
+        place(mut r,"Foot$suffix","Shin$suffix",foot,"bone")
+        place(mut r,"Bend.Shin$suffix","Thigh$suffix",line(thigh,foot,0.5),"bone")
+        place(mut r,"Bend.Forearm$suffix","UpperArm$suffix",line(top,wrist,0.51),"bone")
+        if eye.hi.y>eye.lo.y {place(mut r,"Eye$suffix","Head",npc_mid(eye,0.5),"bone")}
+    }
+    for i in 0..s.parts.len() {
+        let n=s.parts[i].name
+        let j=labels[i]
+        let side=if j==11 || (j<10 && j%2==0) {".L"} else {".R"}
+        if j==0 && n.starts_with("Body rigid ") {rule(mut r,n,["Spine"],"rigid",1.0)}
+        else if j==0 {rule(mut r,n,["Hips","Spine","Chest"],"bones",(hip-shoulder)*0.23)}
+        else if j==1 {rule(mut r,n,["Head"],"rigid",1.0)}
+        else if j<4 {rule(mut r,n,["UpperArm$side","Forearm$side","Hand$side"],"bones",0.038*h)}
+        else if j<6 {rule(mut r,n,["Hand$side"],"rigid",1.0)}
+        else if j<8 {rule(mut r,n,["Thigh$side","Shin$side","Foot$side"],"bones",(ankle-hip)*0.17)}
+        else if j<10 {rule(mut r,n,["Foot$side"],"rigid",1.0)}
+        else if j==10 && has_joint(r,"Mouth") {rule(mut r,n,["Mouth"],"rigid",1.0)}
+        else if j>10 && has_joint(r,"Eye$side") {rule(mut r,n,["Eye$side"],"rigid",1.0)}
+        else {rule(mut r,n,["Head"],"rigid",1.0)}
+    }
+    npc_clips(mut r,h,ankle-hip)
+    move r
+}
+
+test "NPC semantic joints fit a large head and a pair of short legs" {
+    let s=Scene {width:320.0,height:500.0,scale:0.003}
+    s.oval("Head cap",0xaa3355,160.0,142.0,0.0,140.0,130.0,124.0)
+    s.oval("Body vest",0x334488,160.0,340.0,0.0,75.0,85.0,55.0)
+    s.oval("Mouth smile",0x222222,160.0,201.0,108.0,8.0,4.0,2.0)
+    for side in ["L","R"] {
+        let d=if side=="L" {1.0f32} else {-1.0f32}
+        s.oval("Arm$side sleeve",0x998877,160.0+75.0*d,320.0,0.0,25.0,50.0,27.0)
+        s.oval("Hand$side glove",0x998877,160.0+81.0*d,376.0,0.0,16.0,19.0,20.0)
+        s.oval("Leg$side trouser",0x998877,160.0+31.0*d,425.0,0.0,20.0,42.0,24.0)
+        s.oval("Foot$side shoe",0x998877,160.0+31.0*d,467.0,3.0,26.0,20.0,35.0)
+        s.oval("Eye $side",0x222222,160.0+35.0*d,154.0,117.0,11.0,13.0,5.0)
+    }
+    let spec=npc_rig(s)
+    let errors:Vec<str>=[]
+    let r=assemble_rig(s,spec,0.0,mut errors) ?? Armature {}
+    assert r.clips.len()==5 && errors.is_empty()
+    assert spec.joints[0].at[1]>380.0
+    assert r.skin[4][0].ids[0]==(joint_index(r,"Hand.L") ?? 0)
+    assert r.skin[6][0].ids[0]==(joint_index(r,"Foot.L") ?? 0)
+    assert r.skin[7][0].ids[0]==(joint_index(r,"Eye.L") ?? 0)
+    assert r.skin[9][0].ids[0]==(joint_index(r,"Hand.R") ?? 0)
+    let jab=hierarchy(r,performance(r,r.clips[3],0.42))
+    let fist=joint_index(r,"Hand.R") ?? 0
+    assert jab[fist].pos.z-r.joints[fist].rest.z>0.06
+    let mouth=joint_index(r,"Mouth") ?? 0
+    assert performance(r,r.clips[4],0.375)[mouth].size.y<0.9
+    for c in r.clips {
+        let start=hierarchy(r,performance(r,c,0.0))
+        let end=hierarchy(r,performance(r,c,1.0))
+        for i in 0..r.joints.len() {
+            assert start[i].pos.sub(end[i].pos).length()<0.0001
+        }
+    }
+}
+
+test "NPC spatial fallback produces a bind rule even for an unknown part" {
+    let s=Scene {width:320.0,height:500.0,scale:0.003}
+    s.oval("A",0x111111,160.0,95.0,0.0,76.0,78.0,64.0)
+    s.oval("B",0x222222,160.0,250.0,0.0,72.0,99.0,41.0)
+    s.oval("C",0x333333,130.0,400.0,0.0,21.0,76.0,24.0)
+    let spec=npc_rig(s)
+    let errors:Vec<str>=[]
+    let r=assemble_rig(s,spec,0.0,mut errors) ?? Armature {}
+    assert errors.is_empty() && r.skin.len()==3 && r.clips.len()==5
+    assert r.skin[0][0].ids[0]==(joint_index(r,"Head") ?? 0)
+    assert r.skin[2][0].ids[0]==(joint_index(r,"Thigh.R") ?? 0)
+}
+

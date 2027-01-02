@@ -1,0 +1,205 @@
+namespace bloodmodel
+
+// Loft each semantic lane independently. Adjacent colour bands share a
+// complete cross section so a palette transition does not open a crack.
+priv fn npc_band_distance(a:Vec<u32>,b:Vec<u32>)->f32 {
+    let d=0.0f32
+    for i in 0..3 {d+=(a[i].to_f32()-b[i].to_f32()).abs()}
+    d
+}
+
+priv fn npc_band(mut design:Recipe,pic:image.Image,label:str,rows:Vec<Vec<f32>>,limit:f32) {
+    let n=rows.len()
+    if n<2 {return}
+    let begin=0u64
+    let id=0u64
+    for i in 1..n {
+        if i+1<n {
+            if i<begin+3 || i+3>=n || id>=4 {continue}
+            let before=section_paint(pic,[rows[i-2].clone(),rows[i-1].clone()])
+            let after=section_paint(pic,[rows[i+1].clone(),rows[i+2].clone()])
+            if npc_band_distance(before,after)<limit {continue}
+            let far=section_paint(pic,[rows[i+2].clone(),rows[i+3].clone()])
+            if npc_band_distance(before,far)<limit*0.75 {continue}
+        }
+        let data:Vec<Vec<f32>> = []
+        for j in begin..=i {
+            let row=rows[j].clone()
+            if j>0 && j+1<n {
+                for col in [0u64,3,4] {
+                    let avg=(rows[j-1][col]+rows[j+1][col])*0.5
+                    row[col]+=0.34*(avg-row[col])
+                }
+            }
+            data.push(move row)
+        }
+        let paint=section_paint(pic,data)
+        design.parts.push(Piece {name:"$label $id",kind:"contour",paint:move paint,rows:move data})
+        begin=i
+        id+=1
+    }
+}
+
+// Return the first or last visible run only when it is separated from
+// the body. A wide continuous sleeve is divided conservatively instead.
+priv fn npc_outer(strip:Vec<u64>,a:Section,side:u64,h:f32,share:f32)->Vec<f32> {
+    let end=if side==0 {a.l} else {a.r}
+    let dir=if side==0 {1.0f32} else {-1.0f32}
+    let gap=if side==0 {a.a-a.l} else {a.r-a.b}
+    let width=std.num.min(0.139*h,share*(a.r-a.l))
+    if !a.split && gap>0.018*h && strip.len()>=7 {
+        let i=if side==0 {1u64} else {strip.len()-3}
+        width=std.num.min(0.18*h,(strip[i+1]-strip[i]).to_f32())
+    }
+    [end+dir*width*0.5,width]
+}
+
+pub fn npc_form(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
+    let info=scan(pic,g,"npc")
+    let design=Recipe {width:pic.w,height:pic.h,metres:1.75,parts:[]}
+    let h=m.bottom-m.top
+    if h<8.0 || m.right-m.left<4.0 {return move design}
+    let u=if variant==1 {-1.0f32} else if variant==2 {1.0f32} else {0.0f32}
+    let width=0.185+0.037*u
+    let change=166.0-32.0*u
+    let neck=std.num.max(m.eye_y+0.042*h,m.chin+u*0.021*h)
+    let shoulder=std.num.max(neck,m.shoulder+u*0.010*h)
+    let pelvis=std.num.max(shoulder+0.065*h,m.hip+u*0.012*h)
+    let ankle=std.num.max(pelvis+0.031*h,std.num.min(m.bottom-0.036*h,m.ankle+u*0.014*h))
+    let core:Vec<Vec<f32>> = []
+    let head:Vec<Vec<f32>> = []
+    let cap:Vec<Vec<f32>> = []
+    let split_top=m.top
+    let hat=m.crown_end>m.top+0.046*h && m.crown_end<m.eye_y-0.046*h
+    let max_body=std.num.min(h*0.218,(m.right-m.left)*0.36)
+    let reach=std.num.min(m.bottom-0.084*h,std.num.max(pelvis+0.047*h,shoulder+0.198*h))
+    for strip in info.strips {
+        if strip.len()<4 {continue}
+        let a=section_of(strip,m.cx)
+        if a.y<=neck+0.008*h {
+            if a.split && head.is_empty() && cap.is_empty() && a.y<m.eye_y-0.035*h {
+                split_top=a.y
+                continue
+            }
+            let x=if a.split {a.l} else {a.a}
+            let z=if a.split {a.r} else {a.b}
+            let depth=std.num.min(h*0.237,m.head_rx*(0.84+u*0.07))
+            if hat && a.y<=m.crown_end+0.010*h {
+                cross_row(mut cap,a.y,x,z,depth,0.0)
+            }
+            if !hat || a.y>=m.crown_end-0.014*h {
+                cross_row(mut head,a.y,x,z,depth,0.0)
+            }
+        }
+        if a.y>=neck-0.023*h && a.y<=pelvis+0.026*h {
+            let l=if a.split {a.l} else {a.a}
+            let r=if a.split {a.r} else {a.b}
+            let left=if a.a-a.l>h*0.015 || a.y<shoulder {0.0} else {(r-l)*width*0.78}
+            let right=if a.r-a.b>h*0.015 || a.y<shoulder {0.0} else {(r-l)*width*0.78}
+            let bound=if a.y<neck {max_body*0.61} else {max_body}
+            cross_row(mut core,a.y,std.num.max(m.cx-bound,l+left),std.num.min(m.cx+bound,r-right),
+                h*(0.119+0.017*u),0.0)
+        }
+    }
+    npc_band(mut design,pic,"Head crown",cap,change)
+    npc_band(mut design,pic,"Head face",head,change)
+    npc_band(mut design,pic,"Body torso",core,change)
+    for side in 0..2 {
+        let suffix=if side==0 {"R"} else {"L"}
+        let dir=if side==0 {-1.0f32} else {1.0f32}
+        let ear:Vec<Vec<f32>> = []
+        let arm:Vec<Vec<f32>> = []
+        let leg:Vec<Vec<f32>> = []
+        let foot:Vec<Vec<f32>> = []
+        let separated=false
+        let done=false
+        for strip in info.strips {
+            if strip.len()<4 {continue}
+            let a=section_of(strip,m.cx)
+            if split_top>m.top && a.y<=split_top+0.042*h {
+                if a.split {
+                    if side==0 {cross_row(mut ear,a.y,a.l,a.a,h*0.068,0.0)}
+                    else {cross_row(mut ear,a.y,a.b,a.r,h*0.068,0.0)}
+                } else if !ear.is_empty() {
+                    let rx=ear[ear.len()-1][3]
+                    let x=if side==0 {a.l+rx} else {a.r-rx}
+                    cross_row(mut ear,a.y,x-rx,x+rx,h*0.068,-h*0.012)
+                }
+            }
+            let outer=npc_outer(strip,a,side,h,width)
+            let gap=if side==0 {a.a-a.l} else {a.r-a.b}
+            let free=gap>h*0.018 && !a.split
+            if !done && a.y>=shoulder-0.018*h && a.y<=std.num.min(ankle,reach+0.081*h) {
+                let dx=(outer[0]-m.cx)*dir
+                if a.y>reach && !free {done=true}
+                if !arm.is_empty() {
+                    let last=arm[arm.len()-1]
+                    if (outer[0]-last[0])*dir< -h*0.065 && a.y>shoulder+0.08*h {done=true}
+                    if separated && !free && dx<0.60*(last[0]-m.cx).abs() {done=true}
+                }
+                if !done && dx>0.025*h {
+                    let radius=outer[1]*0.5
+                    cross_row(mut arm,a.y,outer[0]-radius,outer[0]+radius,0.068*h,0.009*h)
+                    if free {separated=true}
+                }
+            }
+            if a.y<pelvis-0.012*h {continue}
+            // The torso axis can fall just inside one shin. When two
+            // broad runs flank a nearby gap, use their actual bounds.
+            // Ignore tiny islands of outline between the legs.
+            let inner=if !a.split {m.cx} else if side==0 {a.a} else {a.b}
+            let edge=if side==0 {a.l} else {a.r}
+            if free {edge=if side==0 {a.a} else {a.b}}
+            if a.split && strip.len()>=10 {
+                // A wrist may still be visible outside a foot. Pick the
+                // run touching the inside of the leg gap.
+                for i in 0..((strip.len()-1)/3) {
+                    let left=strip[i*3+1].to_f32()
+                    let right=strip[i*3+2].to_f32()
+                    if side==0 && right==inner {edge=left}
+                    if side==1 && left==inner {edge=right}
+                }
+            }
+            if strip.len()>=7 && (edge-inner)*dir<0.065*h {
+                let prev_l=0.0f32
+                let prev_r=0.0f32
+                for i in 0..((strip.len()-1)/3) {
+                    let left=strip[i*3+1].to_f32()
+                    let right=strip[i*3+2].to_f32()
+                    if right-left<0.05*h {continue}
+                    if prev_r>prev_l && (prev_r-m.cx).abs()<0.08*h && (left-m.cx).abs()<0.08*h {
+                        inner=if side==0 {prev_r} else {left}
+                        edge=if side==0 {prev_l} else {right}
+                        break
+                    }
+                    prev_l=left
+                    prev_r=right
+                }
+            }
+            let span=std.num.min((edge-inner)*dir,h*(0.199+0.017*u))
+            let center=inner+dir*span*0.5
+            if span<1.0 {continue}
+            if a.y<=ankle+0.009*h {
+                cross_row(mut leg,a.y,center-0.5*span,center+0.5*span,0.081*h,0.0)
+            }
+            if a.y>=ankle-0.009*h {
+                let radius=span*0.5
+                foot.push([center,a.y,0.022*h,radius,std.num.min(0.123*h,radius*1.46)])
+            }
+        }
+        let sleeve:Vec<Vec<f32>> = []
+        let hand:Vec<Vec<f32>> = []
+        let wrist=arm.len()*4/5
+        for i in 0..arm.len() {
+            if i<=wrist {sleeve.push(arm[i].clone())}
+            if i>=wrist {hand.push(arm[i].clone())}
+        }
+        npc_band(mut design,pic,"Head crest $suffix",ear,change)
+        npc_band(mut design,pic,"Arm$suffix sleeve",sleeve,change)
+        npc_band(mut design,pic,"Hand$suffix palm",hand,change)
+        npc_band(mut design,pic,"Leg$suffix shin",leg,change)
+        npc_band(mut design,pic,"Foot$suffix shoe",foot,change)
+    }
+    move design
+}
+

@@ -8,7 +8,7 @@ param(
     [switch] $Sculpt,
     [switch] $Facial,
     [switch] $Plan,
-    [ValidateSet('figure','object','creature')][string] $Infer,
+    [ValidateSet('figure','object','creature','npc')][string] $Infer,
     [switch] $Complete,
     [switch] $Review,
     [switch] $Profile,
@@ -56,7 +56,7 @@ if ($Assembly) {
 if ($Infer) {
     if ($Recipe -or $Design -ne 'auto' -or $Study -or $Pose) {throw 'Use -Infer with the image, without a separate design, recipe or study.'}
     $Design=$Infer
-    $Texture=$true
+    if ($Infer -ne 'npc') {$Texture=$true}
 }
 if ($Complete -and ($Design -ne 'figure' -or $Recipe)) {throw '-Complete requires -Infer figure.'}
 if ($Terrain -and !$AutoRig -and !$Rig) {throw 'Supply -AutoRig or -Rig for terrain.'}
@@ -161,7 +161,7 @@ if ($Image) {
     }
     if ($Rig) {
         if ($Study -or $Pose -or $model -eq 'auto') { throw 'Use -Rig with a separate-part recipe or compiled design.' }
-        if ($Rig -in 'auto','assembly') {
+        if ($Rig -in 'auto','assembly','npc') {
             $options += '--rig',$Rig
         } else {
         $binding = Get-Item -LiteralPath $Rig
@@ -299,3 +299,4 @@ if ($Image) {
     elseif ($Study) { Write-Host "$root\$stem.mask.png" }
     else { Write-Host "$root\$stem.png" }
 }
+
