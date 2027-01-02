@@ -1,0 +1,110 @@
+namespace bloodmodel
+
+// Robust row smoothing. A narrow line mistaken for an armpit should
+// not carve a deep notch all the way through a sleeve.
+priv fn npc_tailor(mut rows:Vec<Vec<f32>>,h:f32,core:bool) {
+    let n=rows.len()
+    if n<5 {return}
+    for pass in 0..3 {
+        let src=rows.clone()
+        for i in 1..(n-1) {
+            for k in [0u64,3,4] {
+                let avg=(src[i-1][k]+src[i+1][k])*0.5
+                let delta=avg-src[i][k]
+                let f=if delta.abs()>0.012*h {0.84f32} else if k==4 || core {0.62f32} else {0.48f32}
+                rows[i][k]+=delta*f
+            }
+        }
+    }
+    if core {
+        for i in 0..n {
+            let f=suit_bound(i.to_f32()/4.0,0.0,1.0)
+            rows[i][4]=std.num.min(rows[i][4],h*(0.055+0.073*f))
+            if i>0 && i+2<n {
+                rows[i][3]=std.num.min(rows[i][3],rows[i-1][3]+h*0.018)
+            }
+        }
+    }
+}
+
+priv fn npc_back(mut d:Recipe,pic:image.Image,m:NpcMap) {
+    let h=m.bottom-m.top
+    let machine=false
+    let body:Vec<Vec<f32>>=[]
+    for p in d.parts {
+        if p.name=="Head housing" {machine=true}
+        if p.name=="Body torso 0" && p.kind=="contour" {body=p.rows.clone()}
+    }
+    let n=body.len()
+    if n<12 {return}
+    let skirt=body[n*4/5][3]>body[n/3][3]*1.48 && body[n*4/5][3]>0.155*h
+    let samples:Vec<Vec<f32>>=[]
+    for i in n/3..(n*9/10) {
+        let v=body[i]
+        for sign in [-1.0f32,1.0] {samples.push(suit_row(v[1],v[0]+sign*v[3]*0.73,0.0,v[3]*0.14,1.0))}
+    }
+    let dye=section_paint(pic,samples)
+    if skirt || machine {
+        for part in mut d.parts {
+            if part.name=="Body torso 0" {part.paint=dye.clone()}
+        }
+    }
+    if machine {
+        let v=body[n/3]
+        for j in 0..3 {
+            let y=v[1]+(j.to_f32()-1.0)*0.019*h
+            let path:Vec<Vec<f32>>=[]
+            for i in 0..13 {
+                let u=(i.to_f32()-6.0)*0.067
+                path.push([v[0]+v[3]*u,y,v[2]-v[4]*(1.0-u*u).sqrt(),h*0.006])
+            }
+            d.parts.push(Piece {name:"Body vent $j",kind:"sweep",paint:[53,87,84],rows:move path})
+        }
+        return
+    }
+    npc_layer(mut d,pic,m,body,dye,skirt)
+    for p in d.parts {if p.name=="Body rigid vest" {return}}
+    let trim:Vec<u32>=[]
+    for c in dye {trim.push(c*76/100)}
+    // Back yoke and shaped princess seams. Interpolate on the same
+    // elliptical sections as the shell. Keep decoration inside its outline.
+    for j in 0..2 {
+        let sign=if j==0 {-1.0f32} else {1.0f32}
+        let seam:Vec<Vec<f32>>=[]
+        for i in n/6..(n*9/10) {
+            let v=body[i]
+            let t=i.to_f32()/n.to_f32()
+            let u=sign*(0.40+0.21*(2.0*t-1.0).abs())
+            let z=v[2]-v[4]*(1.0-u*u).sqrt()
+            seam.push([v[0]+v[3]*u,v[1],z,h*(if skirt {0.0038f32} else {0.0026f32})])
+        }
+        d.parts.push(Piece {name:"Body dart $j",kind:"sweep",paint:trim.clone(),rows:move seam})
+    }
+    let mid=if skirt {n/3} else {n*3/5}
+    let v=body[mid]
+    let band:Vec<Vec<f32>>=[]
+    for i in 0..23 {
+        let a=0.16+2.82*i.to_f32()/22.0
+        band.push([v[0]+v[3]*std.f32.cos(a),v[1],v[2]-v[4]*std.f32.sin(a),h*0.005])
+    }
+    d.parts.push(Piece {name:"Body piping",kind:"sweep",paint:trim.clone(),rows:move band})
+    if skirt {
+        for j in 0..2 {
+            let sign=if j==0 {-1.0f32} else {1.0f32}
+            let bow:Vec<Vec<f32>>=[]
+            for i in 0..18 {
+                let a=i.to_f32()/17.0*6.283185
+                bow.push([v[0]+h*0.038*sign*(1.0-std.f32.cos(a)),v[1]+h*0.025*std.f32.sin(a),v[2]-v[4]-h*0.008,h*0.009])
+            }
+            d.parts.push(Piece {name:"Body ribbon $j",kind:"sweep",paint:[243,207,153],rows:move bow})
+        }
+        d.parts.push(Piece {name:"Body knot",kind:"oval",paint:[255,220,172],rows:[[v[0],v[1],v[2]-v[4],0.022*h,0.019*h,0.02*h]]})
+    }
+}
+
+test "tailoring dampens an isolated seam error" {
+    let r:Vec<Vec<f32>>=[]
+    for i in 0..9 {r.push(suit_row(i.to_f32(),10.0,0.0,if i==4 {2.0f32} else {14.0f32},10.0))}
+    npc_tailor(mut r,100.0,false)
+    assert r[4][3]>10.0 && r[0][3]==14.0
+}

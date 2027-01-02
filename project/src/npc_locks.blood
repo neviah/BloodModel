@@ -1,0 +1,290 @@
+namespace bloodmodel
+
+// Trace the crown pigment at each temple independently. A single stroke
+// (eyebrow, outline, spectacle arm) cannot establish the length of a lock.
+priv fn npc_temple(pic:image.Image,m:NpcMap,sign:f32,tone:math.Vec3)->f32 {
+    let h=m.chin-m.top
+    let last=0.0f32
+    let count=0u64
+    for j in 0..14 {
+        let t=0.385+j.to_f32()*0.04
+        let y=m.top+t*h
+        let hits=0u64
+        for k in 0..13 {
+            let x=m.eye_cx+sign*h*(0.277+0.022*k.to_f32())
+            if x<0.0 || x>=pic.w.to_f32() {continue}
+            let c=channels(swatch(pic,x.to_u64(),y.to_u64()))
+            if c.sub(tone).length()<55.0 {hits+=1}
+        }
+        if hits>=3 {
+            count+=1
+            last=t
+        }
+    }
+    if count<4 {return 0.0}
+    last
+}
+
+// Trace narrow, sustained runs of the crown color past each shoulder.
+// Ignore a short break at the tie, but reject broad areas of matching
+// clothing and tracks that start below a blank gap.
+priv fn npc_braid_track(pic:image.Image,m:NpcMap,tone:math.Vec3,sign:f32)->Vec<f32> {
+    let h=m.chin-m.top
+    let last=0.0f32
+    let gap=0u64
+    let count=0.0f32
+    let axis=0.0f32
+    let size=0.0f32
+    let tie=0.0f32
+    for j in 0..25 {
+        let t=0.87+j.to_f32()*0.038
+        let y=m.top+t*h
+        if y>=pic.h.to_f32() {break}
+        let hits=0.0f32
+        let center=0.0f32
+        for i in 0..30 {
+            let u=0.218+i.to_f32()*0.017
+            let x=m.cx+u*sign*h
+            if x<0.0 || x>=pic.w.to_f32() {continue}
+            if channels(swatch(pic,x.to_u64(),y.to_u64())).sub(tone).length()<54.0 {
+                center+=u
+                hits+=1.0
+            }
+        }
+        if hits<4.0 || hits>17.0 {
+            gap+=1
+            if gap>3 || (last==0.0 && gap>1) {break}
+            continue
+        }
+        if gap>0 && last>1.14 && tie==0.0 {tie=(last+t)*0.5}
+        gap=0
+        count+=1.0
+        size+=hits*0.017
+        axis+=center/hits
+        last=t
+    }
+    if last<1.26 || count<9.0 {return []}
+    if tie==0.0 || tie>last-0.088 {tie=last-0.13}
+    [axis/count,last,tie,suit_bound(size/count*0.64,0.072,0.115)]
+}
+
+priv fn npc_braids(mut d:Recipe,pic:image.Image,m:NpcMap,tone:math.Vec3,paint:Vec<u32>) {
+    let h=m.chin-m.top
+    let tracks=[npc_braid_track(pic,m,tone,-1.0),npc_braid_track(pic,m,tone,1.0)]
+    if tracks[0].is_empty() || tracks[1].is_empty() {return}
+    for j in 0..2 {
+        let side=if j==0 {"R"} else {"L"}
+        let sign=if j==0 {-1.0f32} else {1.0f32}
+        let v=tracks[j]
+        let spread=v[0]+0.043
+        let r=v[3]*h
+        let x=m.cx+sign*h*spread
+        let y=m.top+h*v[2]
+        let z=h*0.266
+        for k in 0..3 {
+            let braid:Vec<Vec<f32>>=[]
+            for i in 0..31 {
+                let t=i.to_f32()/30.0
+                let a=(t*1.32+k.to_f32()/3.0)*std.f32.TAU
+                let taper=1.0-0.30*t*t
+                let u=spread-(spread-0.303)*(1.0-t)*(1.0-t)
+                let depth=z-h*0.20*(1.0-t)*(1.0-t)
+                let shift=std.f32.sin(a)*r*0.55*taper
+                braid.push([m.cx+sign*(h*u+shift),m.top+h*(0.765+t*(v[2]-0.765)),
+                    depth+std.f32.sin(2.0*a)*r*0.34*taper,r*0.61*taper])
+            }
+            d.parts.push(Piece {name:"Head hair braid $side $k",kind:"sweep",paint:paint.clone(),rows:move braid})
+        }
+        let tie=section_paint(pic,[[x,y,0.0,r*0.55]])
+        d.parts.push(Piece {name:"Head tie $side",kind:"oval",paint:move tie,rows:[[x,y,z,r*0.82,r*0.39,r*0.80]]})
+        let tip=m.top+h*v[1]
+        d.parts.push(Piece {name:"Head hair tassel $side",kind:"sweep",paint:paint.clone(),rows:[
+            [x,y,z,r*0.52],[x+sign*r*0.10,(y+tip)*0.5,z,r*0.88],[x-sign*r*0.53,tip,z-r*0.24,r*0.16]]})
+    }
+}
+
+// Require a matching patch on either side of the mouth and a broad
+// continuous field below the chin. Follow its taper onto the chest.
+priv fn npc_beard(mut d:Recipe,pic:image.Image,m:NpcMap,tone:math.Vec3,paint:Vec<u32>)->bool {
+    let h=m.chin-m.top
+    let c=m.eye_cx
+    let y=m.eye_y
+    if y<m.top+0.46*h || y>m.chin-0.22*h || c<h*0.42 || c+h*0.42>=pic.w.to_f32() {return false}
+    let end=0.0f32
+    let dense=0u64
+    for j in 0..22 {
+        let v=y+(0.215+j.to_f32()*0.033)*h
+        if v>=pic.h.to_f32() {break}
+        let counts=[0u64,0]
+        for side in 0..2 {
+            let sign=if side==0 {-1.0f32} else {1.0f32}
+            for i in 1..12 {
+                let x=c+sign*h*i.to_f32()*0.03
+                if channels(swatch(pic,x.to_u64(),v.to_u64())).sub(tone).length()<60.0 {counts[side]+=1}
+            }
+        }
+        let n=std.num.min(counts[0],counts[1])
+        // An ink line between the moustache and beard can bisect one
+        // scanline. Require several broad matches across the full band.
+        if v<m.chin+0.087*h {
+            if n>=5 {dense+=1}
+            continue
+        }
+        if n<2 {break}
+        end=v
+    }
+    if dense<5 || end<m.chin+0.165*h {return false}
+    let skin=section_paint(pic,[[c,y+h*0.083,0.0,h*0.115]])
+    if npc_band_distance(skin,paint)<105.0 {return false}
+    let start=y+h*0.125
+    let span=end-start
+    for p in mut d.parts {
+        if p.name.starts_with("Hand") && p.kind=="contour" {
+            for v in mut p.rows {v[4]*=1.20}
+        }
+        if p.name=="Head face 0" && p.kind=="contour" {
+            npc_tailor(mut p.rows,h,false)
+        }
+    }
+    let beard:Vec<Vec<f32>>=[]
+    for v in [[0.0f32,0.20,0.086],[0.16,0.399,0.156],[0.42,0.454,0.183],
+        [0.64,0.384,0.153],[0.88,0.221,0.113],[1.0,0.052,0.045]] {
+        beard.push(suit_row(start+v[0]*span,c,h*(0.318+0.146*v[0]),h*v[1],h*v[2]*1.13))
+    }
+    d.parts.push(Piece {name:"Head hair beard",kind:"contour",paint:paint.clone(),rows:move beard})
+    for i in 0..5 {
+        let u=(i.to_f32()-2.0)*0.147
+        let strand:Vec<Vec<f32>>=[]
+        for v in [[0.12f32,0.057],[0.39,0.136],[0.60,0.121],[0.87,0.093],[1.035,0.014]] {
+            let a=v[0]
+            let x=c+u*h*(1.22-0.47*a)
+            let z=h*(0.435+0.112*a-0.245*u.abs())
+            strand.push(suit_row(start+span*a*(1.0-u.abs()),x,z,h*v[1],h*v[1]*0.87))
+        }
+        d.parts.push(Piece {name:"Head hair beard lock $i",kind:"contour",paint:paint.clone(),rows:move strand})
+    }
+    for side in ["L","R"] {
+        let s=if side=="L" {1.0f32} else {-1.0f32}
+        // Retain the continuous cheek surface under the eyelid. Start the
+        // moustache within the nose so the two arcs meet without a seam.
+        let curl:Vec<Vec<f32>>=[]
+        for v in [[0.01f32,0.162,0.043],[0.119,0.19,0.086],[0.224,0.24,0.069],
+            [0.325,0.262,0.037],[0.375,0.224,0.009]] {
+            curl.push([c+s*h*v[0],y+h*v[1],h*(0.576-0.26*v[0]),h*v[2]])
+        }
+        d.parts.push(Piece {name:"Head hair moustache $side",kind:"sweep",paint:paint.clone(),rows:move curl})
+        // A second patch below a contrasting tie indicates a bound end.
+        let x=c+s*h*0.276
+        let tie_y=end-0.019*h
+        let tip=tie_y+h*0.173
+        if tip>=pic.h.to_f32() {continue}
+        let tie=section_paint(pic,[[x,tie_y,0.0,h*0.073]])
+        if npc_band_distance(tie,paint)<85.0 || channels(swatch(pic,x.to_u64(),tip.to_u64())).sub(tone).length()>65.0 {continue}
+        d.parts.push(Piece {name:"Head hair side lock $side",kind:"sweep",paint:paint.clone(),rows:[
+            [x+s*h*0.071,start+span*0.32,h*0.302,h*0.118],
+            [x+s*h*0.021,tie_y-h*0.111,h*0.383,h*0.093],[x,tie_y,h*0.399,h*0.056]]})
+        let ear_x=c+s*h*0.436
+        let ear_y=m.eye_y+h*0.041
+        let ear=section_paint(pic,[[c,m.eye_y+h*0.04,0.0,h*0.046]])
+        d.parts.push(Piece {name:"Head auricle $side",kind:"oval",paint:ear.clone(),rows:[[ear_x,ear_y,h*0.195,h*0.092,h*0.105,h*0.090]]})
+        for channel in mut ear {channel=channel*78/100}
+        d.parts.push(Piece {name:"Head auricle fold $side",kind:"oval",paint:move ear,rows:[[ear_x+s*h*0.019,ear_y,h*0.261,h*0.043,h*0.062,h*0.024]]})
+        d.parts.push(Piece {name:"Head clasp shine $side",kind:"oval",paint:[255,224,129],rows:[[x-h*0.031,tie_y-h*0.019,h*0.479,h*0.016,h*0.023,h*0.012]]})
+        d.parts.push(Piece {name:"Head beard clasp $side",kind:"contour",paint:move tie,rows:[
+            [x,tie_y-h*0.056,h*0.403,h*0.073,h*0.075],
+            [x,tie_y-h*0.043,h*0.403,h*0.084,h*0.088],
+            [x,tie_y+h*0.042,h*0.403,h*0.078,h*0.082],
+            [x,tie_y+h*0.055,h*0.403,h*0.069,h*0.073]]})
+        let tuft:Vec<Vec<f32>>=[]
+        for v in [[0.018f32,0.0,0.055],[0.061,0.0,0.064],[0.112,0.007,0.104],
+            [0.169,0.012,0.116],[0.225,0.006,0.094],[0.275,-0.025,0.055],[0.299,-0.060,0.010]] {
+            tuft.push(suit_row(tie_y+h*v[0],x+s*h*v[1],h*(0.404+v[0]*0.064),h*v[2],h*v[2]*0.88))
+        }
+        d.parts.push(Piece {name:"Head hair beard tip $side",kind:"contour",paint:paint.clone(),rows:move tuft})
+    }
+    d.parts.push(Piece {name:"Head rounded nose",kind:"oval",paint:move skin,rows:[
+        [c,y+h*0.113,h*0.524,h*0.131,h*0.092,h*0.148]]})
+    true
+}
+
+// Follow the fitted contour in depth, keeping the face and any sculpted
+// markings clear. Infer the hidden nape from the shorter of the two sides.
+priv fn npc_locks(mut d:Recipe,pic:image.Image,m:NpcMap) {
+    let h=m.chin-m.top
+    if h<32.0 || m.top<0.0 || m.chin>pic.h.to_f32() || m.eye_score<0.14 || d.parts.is_empty() {return}
+    if d.parts[0].name!="Head face 0" || d.parts[0].kind!="contour" {return}
+    for p in d.parts {
+        if p.name=="Head brim" || p.name=="Head muzzle" || p.name=="Head bill" || p.name.starts_with("Head crown") || p.name.starts_with("Head frond") || p.name.starts_with("Head crystal") {return}
+    }
+    let head=d.parts[0].rows.clone()
+    if head.len()<9 {return}
+    let upper:Vec<Vec<f32>>=[]
+    let lower:Vec<Vec<f32>>=[]
+    for v in head {
+        let t=(v[1]-m.top)/h
+        if t>0.14 && t<0.38 {upper.push(suit_row(v[1],v[0],0.0,v[3]*0.68,1.0))}
+        if t>0.64 && t<0.84 {lower.push(suit_row(v[1],m.eye_cx,0.0,h*0.155,1.0))}
+    }
+    if upper.len()<2 || lower.len()<2 {return}
+    let paint=section_paint(pic,upper)
+    let cheek=section_paint(pic,lower)
+    if cheek[0]<cheek[1]+14 || cheek[1]<cheek[2]+5 || npc_band_distance(paint,cheek)<130.0 {return}
+    let tone=math.Vec3.new(paint[0].to_f32(),paint[1].to_f32(),paint[2].to_f32())
+    let a=npc_temple(pic,m,-1.0,tone)
+    let b=npc_temple(pic,m,1.0,tone)
+    if std.num.min(a,b)<0.50 {return}
+    let end=suit_bound(std.num.min(a,b)+0.17,0.81,0.96)
+    let cap:Vec<Vec<f32>>=[]
+    for v in head {
+        let t=(v[1]-m.top)/h
+        if t>=end {break}
+        let f=suit_bound((end-t)*6.0,0.0,1.0)
+        let z=v[2]-v[4]*0.28
+        cap.push(suit_row(v[1],v[0],z,v[3]*(0.53+0.48*f),v[4]*(0.36+0.48*f)))
+    }
+    if cap.len()<6 {return}
+    d.parts.push(Piece {name:"Head hair cap",kind:"contour",paint:paint.clone(),rows:move cap})
+    // Each tapered ridge starts inside the crown, curves outwards, then
+    // turns back towards the neck. Stagger the ends along the nape.
+    for i in 0..7 {
+        let u=(i.to_f32()-3.0)*0.274
+        let tip=end+0.025-0.045*(i%2).to_f32()
+        let lock:Vec<Vec<f32>>=[]
+        for v in head {
+            let t=(v[1]-m.top)/h
+            if t<0.105 || t>=tip {continue}
+            let q=(t-0.105)/(tip-0.105)
+            let arc=std.f32.sin(3.14159*q)
+            let x=u*(0.58+0.41*arc+0.135*q)+0.105*(1.0-q)
+            let reach=(1.0-x*x).sqrt()
+            let z=v[2]-v[4]*(0.28+0.79*reach)
+            let w=v[3]*(0.035+0.165*arc)
+            lock.push(suit_row(v[1],v[0]+x*v[3],z,w,0.82*w))
+        }
+        if lock.len()<4 {continue}
+        let last=lock[lock.len()-1].clone()
+        lock.push(suit_row(m.top+tip*h,last[0]-u*h*0.043,last[2]+h*0.042,0.009*h,0.009*h))
+        d.parts.push(Piece {name:"Head hair lock $i",kind:"contour",paint:paint.clone(),rows:move lock})
+    }
+    if !npc_beard(mut d,pic,m,tone,paint) {npc_braids(mut d,pic,m,tone,paint)}
+}
+
+test "NPC hair requires matching pigment at both temples" {
+    let pic=image.Image {w:120,h:100,pixels:Vec.filled(120*100*4,255)}
+    let m=NpcMap {cx:60.0,eye_cx:60.0,eye_score:0.8,top:0.0,chin:100.0,left:0.0,right:120.0,bottom:120.0,shoulder:111.0,hip:112.0,ankle:117.0,eye_y:60.0,eye_dx:20.0,mouth_y:80.0,head_rx:44.0,leg_dx:12.0,gap_y:114.0,crown_end:12.0,arm_gap_y:112.0}
+    let rows:Vec<Vec<f32>>=[]
+    for j in 0..20 {rows.push(suit_row(j.to_f32()*5.0,60.0,0.0,46.0,42.0))}
+    let d=Recipe {width:120,height:100,metres:1.0,parts:[Piece {name:"Head face 0",kind:"contour",paint:[255,203,153],rows:move rows}]}
+    for step in 0..3 {
+        for y in 0..100 {
+            for x in 0..120 {
+                let hair=step>0 && (y<38 || x<31 || (step==2 && x>89))
+                atlas_pixel(mut pic,x,y,if hair {0x754197} else {0xffcb99})
+            }
+        }
+        npc_locks(mut d,pic,m)
+        if step<2 {assert d.parts.len()==1}
+    }
+    assert d.parts.len()==9
+    assert d.parts[1].paint[2]==151
+}

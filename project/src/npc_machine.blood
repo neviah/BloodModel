@@ -1,0 +1,130 @@
+namespace bloodmodel
+
+// Prefer a dark run straddling the centreline. A narrow ink outline on
+// the chest is weaker evidence than a broad connector between housings.
+priv fn machine_joint(pic:image.Image,c:f32,y:f32,w:f32,span:f32)->f32 {
+    let best=124.0f32
+    let level=y
+    for i in 0..=24 {
+        let t=(i.to_f32()-12.0)/12.0
+        let v=y+t*span
+        let worst=0.0f32
+        for k in [-0.55f32,0.0,0.55] {
+            for j in [-0.17f32,0.17] {
+                worst=std.num.max(worst,face_value(pic,c+k*w,v+j*span))
+            }
+        }
+        let cost=worst+24.0*t.abs()
+        if cost<best {level=v;best=cost}
+    }
+    level
+}
+
+priv fn machine_coupler(name:str,paint:Vec<u32>,c:f32,y:f32,w:f32,h:f32)->Piece {
+    let rows:Vec<Vec<f32>>=[]
+    for t in [-1.0f32,-0.75,-0.22,0.22,0.75,1.0] {
+        let r=w*(if t.abs()>0.8 {0.92f32} else if t.abs()<0.4 {0.96f32} else {1.0f32})
+        rows.push(suit_row(y+t*h,c,0.0,r,0.84*r))
+    }
+    Piece {name:name.clone(),kind:"machined",paint:paint.clone(),rows:move rows}
+}
+
+priv fn npc_machine(mut d:Recipe,pic:image.Image,m:NpcMap) {
+    let mint:Vec<u32>=[]
+    let width=0.0f32
+    let c=m.cx
+    let span=m.gap_y-m.chin
+    let h=m.bottom-m.top
+    if span<0.12*h || span>0.45*h {return}
+    for p in d.parts {
+        if p.name=="Head housing" {mint=p.paint.clone()}
+        if p.name=="Body torso 0" && p.kind=="contour" {
+            for v in p.rows {
+                if v[1]>m.chin+span*0.23 && v[1]<m.chin+span*0.53 {width=std.num.max(width,v[3])}
+            }
+        }
+    }
+    if mint.len()<3 || width<0.036*h {return}
+    let w=width*1.06
+    let neck=machine_joint(pic,c,m.chin+span*0.034,w*0.36,span*0.066)
+    let waist=machine_joint(pic,c,m.chin+span*0.635,w*0.54,span*0.078)
+    let dark=section_paint(pic,[suit_row(neck,c,0.0,w*0.26,1.0),suit_row(waist,c,0.0,w*0.39,1.0)])
+    let top=neck+0.035*span
+    let base=waist-0.045*span
+    let hip=waist+0.031*span
+    let shells:Vec<Piece>=[]
+    for p in mut d.parts {
+        if p.name=="Body torso 0" {
+            let chest:Vec<Vec<f32>>=[]
+            for t in [-1.0f32,-0.965,-0.9,-0.79,-0.60,-0.32,0.0,0.32,0.6,0.79,0.90,0.965,1.0] {
+                let f=0.51+0.49*std.num.max(0.0,1.0-t*t*t*t).sqrt()
+                chest.push(suit_row(top+(base-top)*(t+1.0)*0.5,c,0.0,w*f,w*0.81*f))
+            }
+            p.rows=move chest
+            p.kind="machined"
+            p.paint=mint.clone()
+        }
+        if p.name.starts_with("Body vent") {
+            for v in mut p.rows {
+                let t=(v[0]-c)/w
+                v[2]= -0.81*w*(1.0-0.25*t*t*t*t)
+            }
+        }
+        if p.name=="ArmR sleeve 0" || p.name=="ArmL sleeve 0" {
+            let side=if p.name.starts_with("ArmR") {"R"} else {"L"}
+            let sign=if side=="R" {-1.0f32} else {1.0f32}
+            let shoulder=c+sign*1.12*w
+            let y=top+span*0.132
+            shells.push(Piece {name:"Arm$side pivot",kind:"oval",paint:mint.clone(),rows:[[shoulder,y,0.0,w*0.426,w*0.425,w*0.42]]})
+            let rows:Vec<Vec<f32>>=[]
+            for t in [0.0f32,0.1,0.32,0.56,0.74,0.96,1.0] {
+                let x=shoulder+sign*w*0.616*t
+                let rw=w*(if t<0.1 || t>0.96 {0.25f32} else {0.31f32})
+                rows.push(suit_row(y+span*0.334*t,x,0.0,rw,rw*0.83))
+            }
+            let cuff:Vec<Vec<f32>>=[]
+            let start=y+span*0.232
+            let end=p.rows[p.rows.len()-1][1]-h*0.005
+            if end>start+0.15*span {
+                for t in [0.0f32,0.04,0.13,0.26,0.5,0.73,0.87,0.96,1.0] {
+                    let u=t*2.0-1.0
+                    let rw=w*(0.19+0.35*(1.0-u*u).sqrt())
+                    let x=c+sign*w*(1.73+0.56*t)
+                    cuff.push(suit_row(start+t*(end-start),x,1.0,rw,rw*0.89))
+                }
+                shells.push(Piece {name:"Arm$side guard",kind:"contour",paint:mint.clone(),rows:move cuff})
+                p.rows=move rows
+                p.paint=dark.clone()
+            }
+        }
+        if p.name=="LegR shin 0" || p.name=="LegL shin 0" {
+            let side=if p.name.starts_with("LegR") {"R"} else {"L"}
+            let sign=if side=="R" {-1.0f32} else {1.0f32}
+            let knee=m.gap_y+0.155*span
+            let guard:Vec<Vec<f32>>=[]
+            let source=p.rows.clone(); for v in source {if v[1]>knee+span*0.025 {guard.push(v.clone())}}
+            if guard.len()<3 {continue}
+            let ring=guard[0].clone()
+            let shin:Vec<Vec<f32>>=[suit_row(knee-0.026*span,ring[0],0.0,w*0.32,w*0.31),
+                suit_row(knee+0.006*span,ring[0],0.0,w*0.425,w*0.41)]
+            for v in guard {shin.push(v.clone())}
+            shells.push(Piece {name:"Leg$side guard",kind:"contour",paint:mint.clone(),rows:move shin})
+            let thigh:Vec<Vec<f32>>=[]
+            for t in [0.0f32,0.08,0.24,0.50,0.76,0.92,1.0] {
+                let x=c+sign*w*(0.64+0.19*t)
+                let radius=w*(0.256+0.037*std.f32.sin(t*3.14159))
+                thigh.push(suit_row(hip+0.13*span+t*(knee-hip-0.085*span),x,0.0,radius,radius*0.97))
+            }
+            p.rows=move thigh
+            p.paint=dark.clone()
+        }
+    }
+    let pelvis:Vec<Vec<f32>>=[]
+    for v in [[0.0f32,0.78],[0.054,0.94],[0.16,1.02],[0.37,1.02],[0.52,0.91],[0.75,0.61],[0.93,0.47],[1.0,0.32]] {
+        pelvis.push(suit_row(hip+v[0]*(m.gap_y-hip-0.03*span),c,0.0,w*v[1],w*(0.27+0.47*v[1])))
+    }
+    d.parts.push(machine_coupler("Body rigid neck",dark,c,neck,0.37*w,span*0.095))
+    d.parts.push(machine_coupler("Body rigid waist",dark,c,waist,0.548*w,span*0.104))
+    d.parts.push(Piece {name:"Body rigid pelvis",kind:"machined",paint:mint.clone(),rows:move pelvis})
+    for p in shells {d.parts.push(p.clone())}
+}

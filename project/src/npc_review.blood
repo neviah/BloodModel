@@ -117,6 +117,16 @@ priv fn npc_search(pic:image.Image,g:Grid,stem:str) -> Option<Scene> needs {std.
         let recipe=suit_fit(pic,g,m,variant)
         if recipe.parts.is_empty() {recipe=npc_form(pic,g,m,variant)}
         if recipe.parts.is_empty() {continue}
+        let flippers=npc_flippers(mut recipe,pic,m)
+        if !flippers {npc_socket(mut recipe,m)}
+        npc_extremities(mut recipe,pic,m)
+        npc_relief(mut recipe,pic,m)
+        npc_locks(mut recipe,pic,m)
+        if !flippers {
+            npc_back(mut recipe,pic,m)
+            npc_machine(mut recipe,pic,m)
+            npc_shoes(mut recipe,pic,m)
+        }
         let angle_loss=npc_angles(mut recipe,m.bottom-m.top)
         let text=std.json.encode(recipe)
         let .Some(candidate)=from_recipe(pic,text) else {continue}
@@ -135,5 +145,3 @@ priv fn npc_search(pic:image.Image,g:Grid,stem:str) -> Option<Scene> needs {std.
     text_file("$stem.design.json",design)?
     .Some(move best)
 }
-
-

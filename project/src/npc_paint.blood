@@ -124,9 +124,73 @@ priv fn npc_rows(sh:Shot,t:NpcTile,id:u32,base:u32,ratio:f32,d:Vec<u64>,radius:f
     move rows
 }
 
-priv fn npc_tile_pixels(mut atlas:image.Image,sh:Shot,t:NpcTile,id:u32,base:u32,ratio:f32,d:Vec<u64>,rear:Vec<u64>,head:bool) {
+// Extend contiguous material regions onto hidden limb surfaces. Estimate
+// sleeve colour away from the shoulder where hair and head obscure it.
+priv fn npc_clean_bands(mut rows:Vec<u32>,arm:bool,base:u32) {
+    let size=rows.len()-16
+    if size<18 {return}
+    let old=rows.clone()
+    let levels:Vec<u32>=[]
+    for j in 0..10 {
+        let first=if arm && j<3 {3u64} else {j}
+        let lo=8+size*first/10
+        let hi=8+size*(first+1)/10
+        let best=0u64
+        let tone=base
+        for k in lo..hi {
+            if npc_ink(old[k]) {continue}
+            let support=0u64
+            for q in lo..hi {
+                if channels(old[q]).sub(channels(old[k])).length()<42.0 {support+=1}
+            }
+            if support>best {best=support;tone=old[k]}
+        }
+        levels.push(tone)
+    }
+    // Isolated swatches are generally badges, pads or stripes on the
+    // front. Preserve genuine transitions spanning multiple intervals.
+    for i in 1..9 {
+        let a=channels(levels[i-1])
+        let b=channels(levels[i+1])
+        if a.sub(b).length()<74.0 {levels[i]=levels[i-1]}
+    }
+    let dye=levels[0]
+    for i in 0..10 {
+        let v=levels[i]
+        let next=levels[std.num.min(9u64,i+1)]
+        if channels(v).sub(channels(dye)).length()>69.0 && channels(v).sub(channels(next)).length()<78.0 && i<9 {dye=v}
+        for k in (8+size*i/10)..(8+size*(i+1)/10) {rows[k]=dye}
+    }
+}
+
+// Sculpted trims already have a material. Re-projecting the ink of
+// another panel onto them would duplicate a pattern at grazing angles.
+priv fn npc_solid_trim(label:str)->bool {
+    label.starts_with("LegR ankle ribbon") || label.starts_with("LegL ankle ribbon") ||
+    label=="Head rounded nose" || label.starts_with("Head beard clasp") ||
+    label.starts_with("Head hair side lock") || label.starts_with("Head hair beard tip") ||
+    label.starts_with("Head hair moustache") || label.starts_with("Head star") ||
+    label.starts_with("Head auricle") || label.starts_with("Head clasp shine") ||
+    label=="Head crown knit" || label=="Head chevrons" || label=="Head pom" ||
+    label=="Body rigid vest" || label=="Body rigid collar" || label=="Body rigid sash end" ||
+    label.starts_with("Body rigid ruffle") || label.starts_with("LegL breeches") ||
+    label.starts_with("LegR breeches") || label.ends_with(" seal") || label.ends_with(" sole") ||
+    label.ends_with(" strap") || label.ends_with(" binding")
+}
+
+priv fn npc_tile_pixels(mut atlas:image.Image,sh:Shot,t:NpcTile,id:u32,base:u32,ratio:f32,d:Vec<u64>,rear:Vec<u64>,head:bool,label:str,sash:NpcTile,bib:bool,bracer:bool,glove:u32,suit:bool) {
     let radius=std.num.max(1.0,sh.cam.height*0.010/sh.grid.step)
     let rows=if head {Vec.filled(t.h+16,base)} else {npc_rows(sh,t,id,base,ratio,rear,radius)}
+    if !head && (label.starts_with("Arm") || label.starts_with("Leg")) {npc_clean_bands(mut rows,label.starts_with("Arm"),base)}
+    if npc_solid_trim(label) {
+        for y in 0..(t.h+16) {
+            for x in 0..(t.w+16) {atlas_pixel(mut atlas,t.x+x,t.y+y,base)}
+        }
+        return
+    }
+    if bracer && label.starts_with("Arm") {
+        for i in (8+t.h*43/100)..rows.len() {rows[i]=glove}
+    }
     // The rear samples the left gutter at the same height as the front.
     for y in 0..(t.h+16) {
         for x in 0..(t.w+16) {
@@ -139,6 +203,17 @@ priv fn npc_tile_pixels(mut atlas:image.Image,sh:Shot,t:NpcTile,id:u32,base:u32,
                 let i=gy*sh.grid.w+gx
                 if sh.tint[i]==id && sh.grid.mask[i] && sh.photo.pixels[4*(sy*sh.photo.w.to_u64()+sx)+3]>=128 {
                     let sample=swatch(sh.photo,sx,sy)
+                    if (label=="Head hair bob" || label.starts_with("Head hair sweep")) && sample/65536>181 && sample%256<121 {sample=base}
+                    // Discard near-white sleeve slivers on the outer rim of
+                    // contrasting bibs, and keep badges local to the front.
+                    if bib && label=="Body torso 0" && y<t.h/2 && y>t.h/5 && (x<t.w*36/100+8 || x>t.w*64/100+8) && sample/65536>185 {sample=base}
+                    if sash.w>0 && (label=="Body torso 0" || label.starts_with("Leg")) {
+                        let u=t.left+x-8
+                        let v=t.top+y-8
+                        if v>sash.top+3 && v<sash.top+sash.h+7 && u+9>sash.left && u<sash.left+sash.w+15 {sample=base}
+                    }
+                    if bracer && label.starts_with("Arm") && y>t.h/2+8 && y<t.h+8 && sample/65536<148 {sample=glove}
+                    if suit && label.starts_with("Arm") && y>t.h*56/100 && sample/65536<160 {sample=base}
                     let gap=d[i].to_f32()/radius
                     let start=if npc_ink(sample) {1.0f32} else {0.35f32}
                     let f=std.num.min(1.0,std.num.max(0.0,(gap-start)*1.45))
@@ -185,7 +260,7 @@ priv fn npc_chart(p:Part,sh:Shot,t:NpcTile,atlas:image.Image,ratio:f32,base:u32)
 }
 
 priv fn npc_paint(mut scene:Scene,mut shots:Vec<Shot>)->image.Image fails {image.Error} {
-    if shots.len()!=1 || shots[0].cam.axis!=0 {return bake(mut scene,mut shots)?}
+    if scene.parts.is_empty() || shots.len()!=1 || shots[0].cam.axis!=0 {return bake(mut scene,mut shots)?}
     let ids=Vec.filled(shots[0].grid.mask.len(),0u32)
     let colors:Vec<u32> = []
     for i in 0..scene.parts.len() {
@@ -228,6 +303,19 @@ priv fn npc_paint(mut scene:Scene,mut shots:Vec<Shot>)->image.Image fails {image
     let atlas=image.Image {w:width.to_u32(),h:height.to_u32(),pixels:Vec.filled(width*height*4,255)}
     let d=npc_ink_distance(sh,false)
     let rear=npc_ink_distance(sh,true)
+    let sash=tiles[0]
+    sash.w=0
+    let bib=false
+    let bracer=false
+    let glove=0u32
+    let suit=false
+    for k in 0..scene.parts.len() {
+        if scene.parts[k].name=="Body rigid sash end" {sash=tiles[k]}
+        if scene.parts[k].name=="LegR paw binding" {bib=true}
+        if scene.parts[k].name=="HandR palm" {glove=colors[k]}
+        if scene.parts[k].name.ends_with("wrist binding") {suit=true}
+        if scene.parts[k].name.ends_with("bracer binding") {bracer=true}
+    }
     let head_tone=0u32
     for p in scene.parts {
         if p.name.starts_with("Head face") && !npc_ink(p.color) {head_tone=p.color}
@@ -238,8 +326,15 @@ priv fn npc_paint(mut scene:Scene,mut shots:Vec<Shot>)->image.Image fails {image
         let head=scene.parts[i].name.starts_with("Head")
         if head && npc_ink(base) && head_tone!=0 {base=head_tone}
         if scene.parts[i].name.starts_with("Head face") && head_tone!=0 {base=head_tone}
-        if scene.parts[i].name=="Head brim" || scene.parts[i].name=="Body rigid tail plume" {base=colors[i]}
-        npc_tile_pixels(mut atlas,sh,tiles[i],id,base,ratio,d,rear,head)
+        if scene.parts[i].name.starts_with("Head hair") || scene.parts[i].name.starts_with("Head curl") || scene.parts[i].name=="Head housing" || scene.parts[i].name=="Head lining" || scene.parts[i].name=="Head brim" || scene.parts[i].name=="Body rigid tail plume" {base=colors[i]}
+        let label=scene.parts[i].name
+        if bracer && label.starts_with("Hand") {base=glove}
+        if suit && label.starts_with("Arm") {base=colors[i]}
+        if npc_solid_trim(label) || label=="Head bill" {base=colors[i]}
+        if label=="Body torso 0" && !npc_ink(colors[i]) {base=colors[i]}
+        let suit_leg=label.starts_with("Leg") && base/65536>205 && base%256>191
+        let garment=(suit && label.starts_with("Arm")) || suit_leg || label.starts_with("Foot") || label.starts_with("Body rigid") || label=="Body torso 0" || label.starts_with("Hand") || label.starts_with("Body dart") || label.starts_with("Body ribbon") || label=="Body piping"
+        npc_tile_pixels(mut atlas,sh,tiles[i],id,base,ratio,d,rear,head || garment,label,sash,bib,bracer,glove,suit)
         let mapped=npc_chart(scene.parts[i],sh,tiles[i],atlas,ratio,base)
         scene.parts[i]=move mapped
     }
@@ -279,8 +374,3 @@ test "NPC ink stays on the visible part and off its rear" {
         assert marked==(j==1)
     }
 }
-
-
-
-
-

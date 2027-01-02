@@ -37,6 +37,18 @@ priv fn suit_map(pic:image.Image,g:Grid)->NpcMap {
         let score=(std.num.min(a.r-a.l,b.r-b.l)-w)*0.53+(a.r-a.l+b.r-b.l)*0.11-w*0.51-prior*h*0.48
         if score>best {best=score;m.chin=r.y}
     }
+    // A long pair of ears can create a stronger saddle than the neck.
+    let fork=0u64
+    for r in rows {
+        if r.y<m.top+h*0.22 && r.split {fork+=1}
+    }
+    if fork>=rows.len()/9 && m.chin<m.top+h*0.35 {
+        let narrow=h
+        for r in rows {
+            if r.y<m.top+h*0.40 || r.y>m.top+h*0.55 || r.split {continue}
+            if r.r-r.l<narrow {m.chin=r.y;narrow=r.r-r.l}
+        }
+    }
     m.shoulder=m.chin+0.04*h
     let gap=m.bottom
     let last=m.bottom
@@ -48,7 +60,23 @@ priv fn suit_map(pic:image.Image,g:Grid)->NpcMap {
             last=r.y
         }
     }
-    if gap<m.bottom {m.gap_y=gap}
+    // A belt knot or tied scarf can bias the upper axis. Track the
+    // negative space between two substantial runs, even off centre.
+    let center=m.cx
+    for j in 0..lines.len()/2 {
+        let a=lines[lines.len()-1-j]
+        if a.len()!=7 {continue}
+        let y=a[0].to_f32()
+        let x=(a[2]+a[4]).to_f32()*0.5
+        if (x-center).abs()>0.027*h || a[4].to_f32()-a[2].to_f32()<h*0.006 || (a[2]-a[1]).to_f32()<0.034*h || (a[5]-a[4]).to_f32()<0.034*h {continue}
+        if y<gap-h*0.04 {break}
+        center=x
+        gap=std.num.min(gap,y)
+    }
+    if gap<m.bottom && (center-m.cx).abs()<h*0.021 {
+        m.cx=center
+        m.gap_y=gap
+    }
     m.gap_y=suit_bound(m.gap_y,m.chin+0.18*h,m.bottom-0.105*h)
     m.hip=m.gap_y-0.045*h
     m.ankle=std.num.max(m.bottom-0.095*h,m.gap_y+(m.bottom-m.gap_y)*0.44)
@@ -56,6 +84,7 @@ priv fn suit_map(pic:image.Image,g:Grid)->NpcMap {
     m.eye_cx=m.cx
     m.eye_score=0.0
     npc_locate_eyes(pic,mut m,rows)
+    npc_refine_eyes(pic,mut m)
     move m
 }
 
@@ -160,6 +189,26 @@ priv fn suit_fit(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
         if drop>0.034*h && rows[i].y>hands && rows[i].y<=hands+h*0.014 && rows[i].r-rows[i].l>(rows[i-1].r-rows[i-1].l)*0.855 && rows[i].y<std.num.min(reach+0.19*h,m.bottom-0.15*h) {hands=rows[i].y}
     }
     
+    // Look for a paired loss of the outermost runs, even when a
+    // floor-length skirt extends far below the wrists.
+    for i in 2..rows.len() {
+        let r=rows[i]
+        let a=rows[i-2]
+        if r.y<ch+h*0.215 || r.y>hands || r.y>=end {continue}
+        if std.num.min(r.l-a.l,a.r-r.r)>h*0.059 && a.r-a.l>0.40*h {
+            hands=rows[i-1].y
+            break
+        }
+    }
+    let fork=0u64
+    for r in rows {if r.y<m.top+h*0.22 && r.split {fork+=1}}
+    if fork>=rows.len()/9 && ch>m.top+0.40*h {
+        let widest=0.0f32
+        for r in rows {
+            if r.y<ch || r.y>end-h*0.08 {continue}
+            if r.r-r.l>widest {widest=r.r-r.l;hands=r.y+h*0.012}
+        }
+    }
     let core:Vec<Vec<f32>>=[]
     let arms:Vec<Vec<Vec<f32>>>=[[],[]]
     
@@ -215,6 +264,11 @@ priv fn suit_fit(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
                     cuts[j]=inner+0.012*h
                     inner-=0.009*h
                 }
+                if fork>=rows.len()/9 && ch>m.top+0.40*h {
+                    inner=std.num.max(inner,far-h*0.074)
+                    let waist=h*0.065+std.num.max(0.0,y-ch-0.088*h)*1.18
+                    cuts[j]=std.num.min(cuts[j],waist)
+                }
                 if arms[j].is_empty() {inner=std.num.max(inner,far-0.044*h);cuts[j]=inner+0.013*h}
                 if y>hands-0.011*h {inner+=0.39*(far-inner)}
                 inner=std.num.max(inner,far-width*2.4)
@@ -222,7 +276,7 @@ priv fn suit_fit(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
                 arms[j].push(suit_row(y,c+sign*(inner+radius),0.005*h,radius,std.num.min(width,radius*1.09)))
             }
             if y<=end {
-            let limit=if y<ch {h*0.082} else if y<shoulder {h*0.138} else {h*0.246}
+            let limit=h*suit_bound(0.066+0.97*(y-ch)/h,0.059,0.246)
             let a=std.num.min(cuts[0],limit)
             let b=std.num.min(cuts[1],limit)
             let w=(a+b)*0.5
@@ -257,9 +311,49 @@ priv fn suit_fit(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
     }
     suit_head(mut d,pic,m,rows,blend)
     if npc_drape(mut d,pic,g,m) {return move d}
+    npc_tailor(mut core,h,true)
     suit_piece(mut d,pic,"Body torso 0",core,blend)
     for j in 0..2 {
         let suffix=if j==0 {"R"} else {"L"}
+        // Tie the upper sleeve into the shoulder even if ink or hair
+        // obscures the socket. Retain its measured outer silhouette.
+        for i in 0..arms[j].len() {
+            let a=arms[j][i].clone()
+            let t=suit_bound((a[1]-ch)/h,0.0,1.0)
+            if t>0.102 {break}
+            let side=if j==0 {-1.0f32} else {1.0f32}
+            let reach_in=(a[0]-c)*side-a[3]
+            let target=h*(0.023+0.49*t)
+            let grow=std.num.max(0.0,reach_in-target)*suit_bound((0.10-t)*19.0,0.0,1.0)
+            arms[j][i][0]-=side*grow*0.55
+            arms[j][i][3]+=grow*0.46
+            arms[j][i][4]+=grow*0.26
+        }
+        let count=arms[j].len()
+        if count>=7 {
+            let far=arms[j][count-4].clone()
+            for k in (count-3)..count {
+                let sign=if j==0 {-1.0f32} else {1.0f32}
+                let tip=arms[j][k].clone()
+                if (tip[0]-far[0])*sign< -0.01*h {
+                    arms[j][k][0]=far[0]
+                    arms[j][k][3]=std.num.min(far[3],tip[3])
+                    arms[j][k][4]=std.num.min(far[4],tip[4])
+                }
+            }
+        }
+        npc_tailor(mut arms[j],h,false)
+        npc_tailor(mut legs[j],h,false)
+        let size=legs[j].len()
+        if size>=6 {
+            // A rounded toe in the drawing still needs a weight-bearing sole.
+            let sole=legs[j][size-4].clone()
+            for k in (size-3)..size {
+                let t=(size-k).to_f32()
+                legs[j][k][3]=std.num.max(legs[j][k][3],sole[3]*(0.61+0.112*t))
+                legs[j][k][4]=std.num.max(legs[j][k][4],sole[4]*(0.70+0.088*t))
+            }
+        }
         suit_split(mut d,pic,"Arm$suffix sleeve 0","Hand$suffix palm",arms[j],hands-0.074*h,blend)
         suit_split(mut d,pic,"Leg$suffix shin 0","Foot$suffix boot",legs[j],m.ankle,blend)
         if extras[j].len()>=5 {
@@ -275,10 +369,16 @@ priv fn suit_fit(pic:image.Image,g:Grid,m:NpcMap,variant:u64)->Recipe {
                 for k in 0..18 {
                     let t=k.to_f32()/17.0
                     let x=c+sign*far*(0.08+0.89*t)
-                    let y=top-h*0.078+(bottom-top+h*0.079)*t*t
+                    let y=top-h*0.049+(bottom-top+h*0.006)*t*t
                     let z= -h*(0.068+0.070*std.f32.sin(t*3.14159))
                     let radius=h*(0.034+0.059*std.f32.sin(t*2.64)*t)
-                    radius*=suit_bound((1.015-t)*4.2,0.12,1.0)
+                    if bottom-top>h*0.106 {
+                        y=top-h*0.028+(bottom-top)*0.55*t
+                        z= -h*(0.06+0.096*std.f32.sin(t*1.85))
+                        radius=h*(0.034+0.078*std.f32.sin(t*2.04))
+                        radius*=std.num.max(0.012,1.0-suit_bound((t-0.69)/0.31,0.0,1.0)*suit_bound((t-0.69)/0.31,0.0,1.0)).sqrt()
+                        x=c+sign*far*(0.08+0.91*t)
+                    } else {radius*=suit_bound((1.015-t)*4.2,0.12,1.0)}
                     path.push([x,y,z,radius])
                 }
                 d.parts.push(Piece {name:"Body rigid tail plume",kind:"sweep",paint:section_paint(pic,raw),rows:move path})

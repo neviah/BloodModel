@@ -1,0 +1,200 @@
+namespace bloodmodel
+
+// Knit dome and rolled cuff share an axis. Pull the cuff down over the
+// sides while clearing the eyes in front. The chevrons are a continuous
+// strip following the dome rather than a decal on the front camera.
+priv fn flipper_cap(mut d:Recipe,pic:image.Image,m:NpcMap,r:f32) {
+    let c=m.cx
+    let top=m.top
+    let unit=(m.eye_y-top)/1.59
+    let pom=section_paint(pic,[suit_row(top+unit*0.25,c,0.0,0.18*r,1.0)])
+    let knit=section_paint(pic,[suit_row(top+unit*0.91,c,0.0,0.45*r,1.0)])
+    let light=0.0f32
+    let thread=0u32
+    let bright=0u64
+    for i in 0..41 {
+        let x=c+r*(i.to_f32()-20.0)*0.026
+        let best=0.0f32
+        for j in 0..13 {
+            let y=top+unit*(0.55+j.to_f32()*0.012)
+            let v=face_value(pic,x,y)
+            best=std.num.max(best,v)
+            if v>light {light=v;thread=relief_pixel(pic,x,y)}
+        }
+        if best>182.0 {bright+=1}
+    }
+    let dome:Vec<Vec<f32>>=[]
+    for i in 0..=24 {
+        let angle=0.055+1.52*i.to_f32()/24.0
+        let w=0.956*r*std.f32.sin(angle)
+        let t=1.41-0.98*std.f32.cos(angle)
+        let row:Vec<f32>=[]
+        for k in 0..64 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/64.0)
+            row.push(c+w*cs)
+            row.push(top+unit*(t-0.57*std.num.max(0.0,t-0.73)*sn))
+            row.push(w*0.93*sn)
+        }
+        dome.push(move row)
+    }
+    d.parts.push(Piece {name:"Head crown knit",kind:"rings",paint:knit.clone(),rows:move dome})
+    d.parts.push(Piece {name:"Head pom",kind:"oval",paint:move pom,rows:[[c,top+0.273*unit,-0.03*r,0.41*r,0.273*unit,0.395*r]]})
+    if bright>=19 && light>knit[1].to_f32()+60.0 {
+        let motif:Vec<Vec<f32>>=[]
+        for j in 0..3 {
+            let strip:Vec<f32>=[0.040*r]
+            for i in 0..=96 {
+                let a=std.f32.TAU*i.to_f32()/96.0
+                let saw=((i%6).to_f32()-3.0).abs()/3.0
+                let t=0.565+0.091*saw+0.03*j.to_f32()
+                let q=(1.41-t)/0.98
+                let w=r*(0.956*(1.0-q*q).sqrt()+0.006)
+                strip.push(c+w*std.f32.cos(a))
+                strip.push(top+unit*t)
+                strip.push(0.93*w*std.f32.sin(a))
+            }
+            motif.push(move strip)
+        }
+        d.parts.push(Piece {name:"Head chevrons",kind:"panel",paint:[thread/65536,(thread/256)%256,thread%256],rows:move motif})
+    }
+    let cuff:Vec<Vec<f32>>=[]
+    for j in 0..=12 {
+        let t=j.to_f32()/12.0
+        let row:Vec<f32>=[]
+        for i in 0..96 {
+            let a=std.f32.TAU*i.to_f32()/96.0
+            let (sn,cs)=std.f32.sin_cos(a)
+            let roll=std.num.max(0.0,std.f32.sin(t*3.14159265)).sqrt()
+            let rib=0.008*std.f32.cos(a*18.0)
+            let width=r*(0.85+0.067*t+roll*(0.135+rib))
+            row.push(c+width*cs)
+            row.push(top+unit*(1.20+t*0.48-0.29*sn-0.174*sn*sn))
+            row.push(width*sn*0.93)
+        }
+        cuff.push(move row)
+    }
+    d.parts.push(Piece {name:"Head brim",kind:"rings",paint:move knit,rows:move cuff})
+}
+
+// Broad flippers, tiny visible shanks, a round body and a contrasting
+// collar. Recover the hidden wing roots underneath the collar rather
+// than extruding the collar into two shoulder towers.
+priv fn npc_flippers(mut d:Recipe,pic:image.Image,m:NpcMap) -> bool {
+    let h=m.bottom-m.top
+    let c=m.cx
+    if m.bottom-m.gap_y>h*0.107 || m.right-m.left<h*0.54 || m.chin-m.top<0.39*h {return false}
+    if d.parts.is_empty() || d.parts[0].name!="Head face 0" {return false}
+    let r=0.0f32
+    for p in d.parts {
+        if p.name=="Body torso 0" {
+            for v in p.rows {r=std.num.max(r,v[3])}
+        }
+    }
+    if r<h*0.169 {return false}
+    let mantle:Vec<Vec<f32>>=[]
+    let sides:Vec<Vec<f32>>=[]
+    for sign in [-1.0f32,1.0] {
+        for i in 0..6 {
+            let y=m.chin+h*(0.018+0.013*i.to_f32())
+            mantle.push(suit_row(y,c+sign*r*0.51,0.0,r*0.24,1.0))
+            sides.push(suit_row(y+0.135*h,c+sign*r*1.16,0.0,r*0.09,1.0))
+        }
+    }
+    let collar=section_paint(pic,mantle)
+    let feather=section_paint(pic,sides)
+    if npc_band_distance(collar,feather)<75.0 {return false}
+    // A flipper is a single skinned limb. The rig derives its wrist from
+    // the distal arm when no separate palm is present.
+    let retained:Vec<Piece>=[]
+    for p in d.parts {
+        if !p.name.starts_with("Hand") && !p.name.starts_with("Head crest") {retained.push(p.clone())}
+    }
+    d.parts=move retained
+    let toes:Vec<Piece>=[]
+    for p in mut d.parts {
+        if p.name=="Head face 0" {
+            let skull:Vec<Vec<f32>>=[]
+            for i in 0..=24 {
+                let t=i.to_f32()/24.0
+                let y=m.eye_y-0.93*r+(m.chin+0.31*r-m.eye_y+0.93*r)*t
+                let w=r*0.94*std.num.max(0.04,1.0-2.59*(t-0.61)*(t-0.61)).sqrt()
+                skull.push(suit_row(y,c,0.0,w,0.89*w))
+            }
+            p.rows=move skull
+            p.paint=feather.clone()
+        }
+        if p.name=="Body torso 0" {
+            let trunk:Vec<Vec<f32>>=[]
+            for i in 0..=28 {
+                let t=i.to_f32()/28.0
+                let y=m.chin+(m.bottom-m.chin-0.055*h)*t
+                let width=std.num.max(0.05,1.0-2.22*(t-0.607)*(t-0.607)).sqrt()
+                let taper=1.0-0.29*suit_bound((t-0.87)/0.13,0.0,1.0)
+                trunk.push(suit_row(y,c,0.0,r*width*taper,r*0.82*width*taper))
+            }
+            p.rows=move trunk
+            p.paint=feather.clone()
+        }
+        if p.name.starts_with("Arm") {
+            let side=if p.name.starts_with("ArmR") {-1.0f32} else {1.0f32}
+            let wing:Vec<Vec<f32>>=[]
+            for i in 0..=24 {
+                let t=i.to_f32()/24.0
+                let w=r*0.287*std.num.max(0.006,1.0-3.00*(t-0.424)*(t-0.424)).sqrt()
+                wing.push(suit_row(m.chin+h*(0.049+0.226*t),c+side*r*(0.56+1.12*t-0.286*t*t),-r*0.12,w,w*0.77))
+            }
+            p.name=if side<0.0 {"ArmR flipper"} else {"ArmL flipper"}
+            p.rows=move wing
+            p.paint=feather.clone()
+        }
+        if p.name.starts_with("Foot") {
+            let side=if p.name.starts_with("FootR") {-1.0f32} else {1.0f32}
+            let label=if side<0.0 {"FootR"} else {"FootL"}
+            p.kind="oval"
+            p.rows=[[c+side*0.555*r,m.bottom-0.205*r,0.015*r,0.335*r,0.174*r,0.368*r]]
+            for k in 0..3 {
+                let t=k.to_f32()
+                let w=r*(0.159+0.008*t)
+                let x=c+side*r*(0.356+0.216*t)
+                let y=m.bottom-r*(0.132+0.025*t*t)
+                let z=r*(0.336-0.054*t*t)
+                let toe:Vec<Vec<f32>>=[]
+                for j in 0..=10 {
+                    let angle=(j.to_f32()-5.0)*0.30
+                    let u=std.f32.sin(angle)
+                    let radius=std.f32.cos(angle)
+                    toe.push(suit_row(y+u*r*0.132,x+side*u*r*0.03*(t-0.85),z+u*r*0.064,w*radius,r*0.266*radius))
+                }
+                toes.push(Piece {name:"$label toe $k",kind:"contour",paint:p.paint.clone(),rows:move toe})
+            }
+        }
+        if p.name.starts_with("Leg") {
+            for v in mut p.rows {
+                v[3]*=0.76
+                v[4]*=0.73
+            }
+            p.paint=feather.clone()
+        }
+    }
+    for toe in toes {d.parts.push(toe.clone())}
+    flipper_cap(mut d,pic,m,r)
+    let scarf:Vec<Vec<f32>>=[]
+    for i in 0..=15 {
+        let t=i.to_f32()/15.0
+        let w=r*(0.848+0.103*std.f32.sin(3.14159*t)+0.062*std.f32.sin(9.42*t))
+        let ring:Vec<f32>=[]
+        for k in 0..56 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*k.to_f32()/56.0)
+            ring.push(c+w*cs)
+            ring.push(m.chin+h*(0.108*t-0.004)+r*0.147*sn*sn)
+            ring.push(w*0.943*sn)
+        }
+        scarf.push(move ring)
+    }
+    d.parts.push(Piece {name:"Body ribbon cowl",kind:"rings",paint:collar.clone(),rows:move scarf})
+    let bill=section_paint(pic,[[m.eye_cx,m.mouth_y-h*0.022,0.0,m.eye_dx*0.42],[m.eye_cx,m.mouth_y-h*0.014,0.0,m.eye_dx*0.41]])
+    if bill[0]>bill[2]+60 {
+        d.parts.push(Piece {name:"Head bill",kind:"oval",paint:move bill,rows:[[m.eye_cx,m.mouth_y,r*0.770,m.eye_dx*0.525,m.eye_dx*0.43,m.eye_dx*0.51]]})
+    }
+    true
+}

@@ -1,11 +1,492 @@
 namespace bloodmodel
 
+// A thin vertical stem over a wide, dark display is a better indication
+// of a casing than a sudden width jump alone. Separate the sockets from
+// the housing by measuring the width above and across the protrusions.
+priv fn suit_monitor(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>)->bool {
+    let h=m.chin-m.top
+    let c=m.cx
+    let stem:Vec<Vec<f32>>=[]
+    let width=0.0f32
+    let far=0.0f32
+    let level=0.0f32
+    for r in rows {
+        let t=(r.y-m.top)/h
+        if t>1.0 {break}
+        let a=(r.r-r.l)*0.5
+        if t<0.22 {
+            if a>0.098*h || r.split {return false}
+            stem.push(suit_row(r.y,(r.l+r.r)*0.5,0.0,a,a))
+        }
+        if t<0.49 {width=std.num.max(width,a)}
+        if a>far {far=a;level=r.y}
+    }
+    if stem.len()<5 || width<0.385*h || far<width+0.075*h || far>width+0.20*h {return false}
+    let y=stem[stem.len()-1][1]+0.026*h
+    let size=m.chin-y
+    let glass=section_paint(pic,[[c,y+0.39*size,0.0,width*0.37],[c,y+0.53*size,0.0,width*0.37]])
+    let shell:Vec<Vec<f32>>=[]
+    for sign in [-1.0f32,1.0] {
+        for t in [0.36f32,0.52,0.67] {shell.push([c+sign*width*0.90,y+t*size,0.0,0.09*width])}
+    }
+    let paint=section_paint(pic,shell)
+    if glass[0]+glass[1]+glass[2]>335 || npc_band_distance(glass,paint)<155.0 {return false}
+    for layer in 0..2 {
+        let body:Vec<Vec<f32>>=[]
+        let front=layer==0
+        let w=if front {width*0.80} else {width}
+        let rz=if front {width*0.135} else {width*0.67}
+        let z=if front {width*0.612} else {0.0f32}
+        for t in [0.0f32,0.022,0.058,0.13,0.25,0.50,0.75,0.87,0.942,0.978,1.0] {
+            let u=2.0*t-1.0
+            let f=std.num.max(0.0,1.0-u*u*u*u).sqrt().sqrt()
+            let v=if front {0.173+t*0.68} else {t}
+            body.push(suit_row(y+size*v,c,z,w*(0.46+0.54*f),rz*(0.56+0.44*f)))
+        }
+        let name=if front {"Head face 0"} else {"Head housing"}
+        let color=if front {glass.clone()} else {paint.clone()}
+        d.parts.push(Piece {name:name.clone(),kind:"machined",paint:move color,rows:move body})
+    }
+    let tip=stem[stem.len()-1].clone()
+    tip[1]=y+0.052*h
+    stem.push(tip)
+    suit_piece(mut d,pic,"Head antenna",stem,0.15)
+    for side in ["L","R"] {
+        let sign=if side=="L" {1.0f32} else {-1.0f32}
+        let x=c+sign*width*0.88
+        let r=h*0.175
+        let socket=section_paint(pic,[[c+sign*width*1.073,level,0.0,width*0.055]])
+        d.parts.push(Piece {name:"Head socket $side",kind:"spindle",paint:move socket,rows:[
+            [x,level,0.0,r],[c+sign*(far-0.047*h),level,0.0,r]]})
+        d.parts.push(Piece {name:"Head disc $side",kind:"oval",paint:paint.clone(),rows:[
+            [c+sign*(far-0.082*h),level,0.0,0.082*h,r*0.83,r*0.83]]})
+    }
+    true
+}
+
+test "NPC display needs a dark center in addition to a stem and sockets" {
+    let pic=image.Image {w:160,h:120,pixels:Vec.filled(160*120*4,255)}
+    let m=NpcMap {cx:80.0,top:10.0,chin:110.0,eye_cx:80.0,eye_score:0.0,left:0.0,right:120.0,bottom:120.0,shoulder:111.0,hip:112.0,ankle:117.0,eye_y:60.0,eye_dx:20.0,mouth_y:80.0,head_rx:44.0,leg_dx:12.0,gap_y:114.0,crown_end:12.0,arm_gap_y:112.0}
+    let rows:Vec<Section>=[]
+    for k in 0..26 {
+        let w=if k<6 {6.0f32} else if k<13 {44.0f32} else {55.0f32}
+        rows.push(Section {a:80.0-w,b:80.0+w,split:false,l:80.0-w,r:80.0+w,y:10.0+k.to_f32()*4.0})
+    }
+    let d=Recipe {width:160,height:120,metres:1.0,parts:[]}
+    assert !suit_monitor(mut d,pic,m,rows)
+    for y in 48..99 {
+        for x in 50..110 {atlas_pixel(mut pic,x,y,0x133d38)}
+    }
+    assert suit_monitor(mut d,pic,m,rows)
+    assert d.parts[0].kind=="machined" && d.parts.len()==7
+}
+
+// Continue the pattern only if pale islands are enclosed by darker
+// fabric on both sides. Conform each spot to the tilted shell profile.
+priv fn suit_spots(mut d:Recipe,pic:image.Image,m:NpcMap,w:f32,peak:f32,path:Vec<Vec<f32>>) {
+    let h=m.chin-m.top
+    let samples:Vec<Vec<f32>>=[]
+    for j in 0..14 {
+        let y=m.top+h*(0.061+j.to_f32()*0.026)
+        let start=0.0f32
+        let inside=false
+        for i in 0..75 {
+            let x=m.cx+(i.to_f32()-37.0)*w*0.021
+            if x<0.0 || x>=pic.w.to_f32() {continue}
+            let p=channels(swatch(pic,x.to_u64(),y.to_u64()))
+            if p.x>220.0 && p.y>205.0 && p.z>168.0 {
+                if inside && start==0.0 {start=x}
+            } else {
+                if start>0.0 && x-start>0.09*w && x-start<0.48*w {
+                    samples.push([(start+x)*0.5,y,0.0,(x-start)*0.48])
+                }
+                start=0.0
+                inside=true
+            }
+        }
+    }
+    if samples.len()<6 {return}
+    let paint=section_paint(pic,samples)
+    let id=0u64
+    for spec in [[0.144f32,-1.22,0.27,0.059],[0.289,-2.18,0.247,0.085],
+        [0.337,-0.57,0.14,0.053],[0.45,-1.46,0.184,0.069],
+        [0.50,-2.72,0.132,0.052],[0.49,-0.31,0.094,0.044]] {
+        let rings:Vec<Vec<f32>>=[]
+        for k in 0..15 {
+            let q=(k.to_f32()-7.0)*0.14
+            let t=(spec[0]+q*spec[3])*peak/0.56
+            let radius=0.0f32
+            for j in 1..path.len() {
+                let a=path[j-1]
+                let b=path[j]
+                if t<a[0] || t>b[0] || b[0]<=a[0] {continue}
+                radius=a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])
+                break
+            }
+            if radius<=0.0 {continue}
+            let ring:Vec<f32>=[]
+            for i in 0..24 {
+                let (sn,cs)=std.f32.sin_cos(std.f32.TAU*i.to_f32()/24.0)
+                let f=(1.0-q*q).sqrt()
+                let angle=spec[1]+spec[2]*cs*f
+                let r=w*(radius-0.004-0.022*sn*f)
+                let z=0.92*r*std.f32.sin(angle)
+                ring.push(m.cx+r*std.f32.cos(angle))
+                ring.push(m.top+h*t-z*0.356*t/peak)
+                ring.push(z)
+            }
+            rings.push(move ring)
+        }
+        if rings.len()>3 {d.parts.push(Piece {name:"Head spot $id",kind:"rings",paint:paint.clone(),rows:move rings})}
+        id+=1
+    }
+}
+
+// Split a low, domed canopy into a tilted outer shell and a pale underside.
+// The silhouette gives the widest ring. The rear rim is an estimate.
+priv fn suit_canopy(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>,w:f32)->bool {
+    let c=m.cx
+    let h=m.chin-m.top
+    let peak=0.0f32
+    let samples:Vec<Vec<f32>>=[]
+    for r in rows {
+        let t=(r.y-m.top)/h
+        if t>0.82 {break}
+        if r.split || (r.l+r.r-2.0*c).abs()>h*0.14 {return false}
+        if (r.r-r.l)*0.5>=w-0.008*h && peak==0.0 {peak=t}
+        if t>0.12 && t<0.35 {samples.push([c,r.y,0.0,(r.r-r.l)*0.58])}
+    }
+    if peak<0.52 || peak>0.69 || samples.is_empty() {return false}
+    let shade=section_paint(pic,samples)
+    let lining=section_paint(pic,[[c-0.69*w,m.top+h*0.61,0.0,w*0.12],[c+0.69*w,m.top+h*0.61,0.0,w*0.12]])
+    if npc_band_distance(shade,lining)<92.0 {return false}
+    let skin=section_paint(pic,[[c,m.eye_y+0.091*h,0.0,0.124*h]])
+    let leaves=section_paint(pic,[[c-0.22*h,m.eye_y-0.075*h,0.0,0.092*h],[c+0.22*h,m.eye_y-0.075*h,0.0,0.092*h]])
+    let face:Vec<Vec<f32>>=[]
+    for v in [[0.43f32,0.055],[0.51,0.172],[0.64,0.232],[0.73,0.225],[0.83,0.17],[0.885,0.092],[0.90,0.034]] {
+        face.push(suit_row(m.top+v[0]*h,c,h*0.073,v[1]*h,v[1]*h*0.92))
+    }
+    d.parts.push(Piece {name:"Head face 0",kind:"contour",paint:skin.clone(),rows:move face})
+    d.parts.push(Piece {name:"Head neck",kind:"contour",paint:skin.clone(),rows:[
+        [c,m.top+0.83*h,0.0,h*0.074,h*0.075],[c,m.chin,0.0,h*0.055,h*0.056]]})
+    let rim=peak+0.046
+    for layer in 0..2 {
+        let rings:Vec<Vec<f32>>=[]
+        let path:Vec<Vec<f32>>=[]
+        if layer==0 {
+            for r in rows {
+                let t=(r.y-m.top)/h
+                if t>=peak {break}
+                path.push([t,std.num.min(0.996,(r.r-r.l)*0.5/w)])
+            }
+            path.push([peak,1.0])
+            path.push([rim,0.965])
+            path.push([rim+0.016,0.90])
+        } else {
+            path=[[rim,0.91],[rim+0.024,0.891],[rim+0.025,0.75],[rim+0.022,0.54],[rim+0.019,0.24]]
+        }
+        for v in path {
+            let ring:Vec<f32>=[]
+            let tilt=suit_bound(v[0]/peak,0.0,1.0)
+            for j in 0..64 {
+                let (sn,cs)=std.f32.sin_cos(std.f32.TAU*j.to_f32()/64.0)
+                let z=w*v[1]*sn*0.92
+                ring.push(c+w*v[1]*cs)
+                ring.push(m.top+h*v[0]-z*0.356*tilt)
+                ring.push(z)
+            }
+            rings.push(move ring)
+        }
+        let name=if layer==0 {"Head brim"} else {"Head lining"}
+        let color=if layer==0 {shade.clone()} else {lining.clone()}
+        d.parts.push(Piece {name:name.clone(),kind:"rings",paint:move color,rows:move rings})
+        if layer==0 {suit_spots(mut d,pic,m,w,peak,path)}
+    }
+    for side in ["L","R"] {
+        let s=if side=="L" {1.0f32} else {-1.0f32}
+        d.parts.push(Piece {name:"Head ear $side",kind:"sweep",paint:skin.clone(),rows:[
+            [c+s*h*0.161,m.eye_y+h*0.041,h*0.089,h*0.061],
+            [c+s*h*0.277,m.eye_y+h*0.025,h*0.067,h*0.065],
+            [c+s*h*0.409,m.eye_y-h*0.04,h*0.032,h*0.008]]})
+        for i in 0..2 {
+            let u=i.to_f32()
+            d.parts.push(Piece {name:"Head leaf $side $i",kind:"sweep",paint:leaves.clone(),rows:[
+                [c+s*h*0.135,m.eye_y-h*0.102,-h*0.044,h*0.12],
+                [c+s*h*0.215,m.eye_y+h*0.089,-h*0.048,h*0.082],
+                [c+s*h*(0.24+u*0.108),m.chin-h*(0.019+0.039*u),-h*0.063,h*0.011]]})
+        }
+    }
+    true
+}
+
+// Treat a unilateral extension as tied cloth only when both lobes share
+// the dome pigment. Estimate its knot and width on the protruding side.
+priv fn suit_kerchief(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>)->bool {
+    let h=m.chin-m.top
+    let sum=0.0f32
+    let cap:Vec<Vec<f32>>=[]
+    for r in rows {
+        let t=(r.y-m.top)/h
+        if t>0.31 {break}
+        // The narrow apex can lie completely to one side of the body
+        // axis when the knot shifts the silhouette's center of mass.
+        if t<0.115 {continue}
+        if r.split || r.r-r.l>0.89*h {return false}
+        sum+=(r.l+r.r)*0.5
+        cap.push([(r.l+r.r)*0.5,r.y,0.0,h*0.24])
+    }
+    if cap.len()<3 {return false}
+    let c=sum/cap.len().to_f32()
+    let far=0.0f32
+    let sign=0.0f32
+    let y=0.0f32
+    let gap=false
+    for r in rows {
+        let t=(r.y-m.top)/h
+        if t>0.98 {break}
+        if t<0.38 {continue}
+        if (r.split || r.a>r.l || r.b<r.r) && t>0.75 {gap=true}
+        if t>0.70 {continue}
+        let a=c-r.l
+        let b=r.r-c
+        if (a-b).abs()>h*0.25 && std.num.max(a,b)>far {
+            far=std.num.max(a,b)
+            sign=if a>b {-1.0f32} else {1.0f32}
+            y=r.y
+        }
+    }
+    if !gap || far<h*0.69 || far>h*1.12 {return false}
+    // The lower crown can include a raised forehead. Use the upper
+    // half for the cloth color while keeping the full span for centering.
+    let dome:Vec<Vec<f32>>=[]
+    for v in cap {if v[1]<=m.top+0.206*h {dome.push(v.clone())}}
+    if dome.is_empty() {return false}
+    let cloth=section_paint(pic,dome)
+    let upper=section_paint(pic,[[c+sign*far*0.77,y-h*0.097,0.0,h*0.09]])
+    let lower=section_paint(pic,[[c+sign*far*0.752,m.top+h*0.79,0.0,h*0.064]])
+    if npc_band_distance(cloth,upper)>94.0 || npc_band_distance(cloth,lower)>115.0 {return false}
+    let skin=section_paint(pic,[[c,m.top+h*0.45,0.0,h*0.115]])
+    let hair=section_paint(pic,[[c-sign*h*0.368,m.top+h*0.55,0.0,h*0.081]])
+    let face:Vec<Vec<f32>>=[]
+    for v in [[0.115f32,0.13],[0.235,0.252],[0.39,0.274],[0.56,0.263],[0.72,0.196],[0.825,0.075]] {
+        face.push(suit_row(m.top+v[0]*h,c,h*0.054,v[1]*h,v[1]*h*1.08))
+    }
+    d.parts.push(Piece {name:"Head face 0",kind:"contour",paint:skin.clone(),rows:move face})
+    d.parts.push(Piece {name:"Head neck",kind:"contour",paint:skin.clone(),rows:[
+        [c,m.top+0.70*h,0.0,h*0.153,h*0.16],[c,m.chin,0.0,h*0.134,h*0.148]]})
+    let hat:Vec<Vec<f32>>=[]
+    for v in [[0.0f32,0.045],[0.055,0.194],[0.154,0.318],[0.249,0.375],[0.294,0.36],[0.332,0.38],[0.372,0.37]] {
+        let ring:Vec<f32>=[]
+        for j in 0..48 {
+            let (sn,cs)=std.f32.sin_cos(std.f32.TAU*j.to_f32()/48.0)
+            let z=sn*v[1]*h*(if sn<0.0 {1.13f32} else {1.0f32})
+            ring.push(c+cs*v[1]*h)
+            ring.push(m.top+v[0]*h-z*v[0]*1.09)
+            ring.push(z)
+        }
+        hat.push(move ring)
+    }
+    d.parts.push(Piece {name:"Head brim",kind:"rings",paint:cloth.clone(),rows:move hat})
+    d.parts.push(Piece {name:"Head hair base",kind:"oval",paint:hair.clone(),rows:[
+        [c,m.top+h*0.535,-h*0.105,h*0.336,h*0.312,h*0.235]]})
+    for i in 0..11 {
+        let a=(i.to_f32()-5.0)*0.32
+        let (s,b)=std.f32.sin_cos(a)
+        let lock:Vec<Vec<f32>>=[]
+        for j in 0..9 {
+            let t=j.to_f32()/8.0
+            let f=std.f32.sin(3.14*t)
+            let w=h*(0.215+0.139*f+0.064*t+0.017*(j%2).to_f32())
+            let root=0.31+0.077*b
+            let end=0.858+0.043*(i%3).to_f32()
+            lock.push([c+s*w,m.top+h*(root+t*(end-root)),-b*w-h*0.041,h*(0.073-0.027*t)])
+        }
+        d.parts.push(Piece {name:"Head curl $i",kind:"sweep",paint:hair.clone(),rows:move lock})
+    }
+    for i in 0..2 {
+        let path:Vec<Vec<f32>>=[]
+        let u=i.to_f32()
+        for t in [0.0f32,0.24,0.48,0.72,0.93,1.0] {
+            let f=std.f32.sin(t*3.14159)
+            let x=c+sign*(0.301*h+(far*(1.0-u*0.18)-0.301*h)*t)
+            let v=m.top+h*(0.47+t*(0.154+0.338*u)-0.056*f)
+            path.push([x,v,-h*(0.113+0.071*t),h*(0.009+0.062*(1.0-t)+0.072*f)])
+        }
+        d.parts.push(Piece {name:"Head ribbon $i",kind:"sweep",paint:cloth.clone(),rows:move path})
+    }
+    true
+}
+
+// A single compact gold island at the temple can straddle several locks.
+// Place one beveled pin on the frontmost lock instead of splitting the
+// emblem across several independently moving surfaces.
+priv fn suit_hair_pin(mut d:Recipe,pic:image.Image,m:NpcMap) {
+    let h=m.chin-m.top
+    let best=0u64
+    let x=0.0f32
+    let y=0.0f32
+    let size=0.0f32
+    let sign=0.0f32
+    for s in [-1.0f32,1.0] {
+        let hits=0u64
+        let lo=1.0f32
+        let hi=0.0f32
+        let top=1.0f32
+        let end=0.0f32
+        for j in 0..39 {
+            let t=0.11+j.to_f32()*0.009
+            let v=m.top+h*t
+            for i in 0..40 {
+                let q=0.206+i.to_f32()*0.009
+                let u=m.eye_cx+s*h*q
+                if u<0.0 || u>=pic.w.to_f32() {continue}
+                let p=channels(swatch(pic,u.to_u64(),v.to_u64()))
+                if p.x<209.0 || p.y<149.0 || p.y-p.z<85.0 {continue}
+                lo=std.num.min(lo,q)
+                hi=std.num.max(hi,q)
+                top=std.num.min(top,t)
+                end=std.num.max(end,t)
+                hits+=1
+            }
+        }
+        let span=std.num.max(hi-lo,end-top)
+        if hits<=best || hits<48 || span<0.086 || span>0.235 || std.num.min(hi-lo,end-top)<0.72*span {continue}
+        best=hits
+        x=m.eye_cx+s*h*(hi+lo)*0.5
+        y=m.top+h*(top+end)*0.5
+        sign=s
+        size=span*h*0.592
+    }
+    if best==0 {return}
+    let paint=section_paint(pic,[[x,y,0.0,size*0.48]])
+    let z=0.0f32
+    for part in d.parts {
+        if part.name.starts_with("Head hair sweep") || part.name=="Head hair bob" {
+            z=std.num.max(z,profile_relief_depth(part,[],x,y))
+        }
+    }
+    if z<=0.0 {return}
+    let rings:Vec<Vec<f32>>=[]
+    for v in [[-1.16f32,0.40],[-0.09,0.98],[0.092,1.0],[0.216,0.90],[0.295,0.57]] {
+        let ring:Vec<f32>=[]
+        for i in 0..10 {
+            let a=0.22*sign-std.f32.TAU*i.to_f32()/10.0
+            let r=size*v[1]*(if i%2==0 {1.0f32} else {0.576f32})
+            let dx=r*std.f32.sin(a)
+            let dy= -r*std.f32.cos(a)
+            ring.push(x+dx)
+            ring.push(y+dy)
+            ring.push(z+size*(v[0]+0.87)-sign*dx*0.435-dy*0.11)
+        }
+        rings.push(move ring)
+    }
+    d.parts.push(Piece {name:"Head star pin",kind:"rings",paint:move paint,rows:move rings})
+}
+
+// A low fan of hair can be twice as wide as the actual jaw. Keep the
+// measured outline behind a smaller face so relief follows the cheeks.
+priv fn suit_bob(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>)->bool {
+    let h=m.chin-m.top
+    let c=m.eye_cx
+    let level=(m.eye_y-m.top)/h
+    if level<0.46 || level>0.65 || m.eye_score<0.35 {return false}
+    let upper:Vec<Vec<f32>>=[]
+    let broad=0u64
+    for r in rows {
+        let t=(r.y-m.top)/h
+        if t>0.85 {break}
+        if t>0.13 && t<0.35 {upper.push([c,r.y,0.0,0.30*h])}
+        if t>0.46 && std.num.min(c-r.l,r.r-c)>0.625*h {broad+=1}
+    }
+    if broad<3 || upper.len()<3 {return false}
+    let paint=section_paint(pic,upper)
+    let skin=section_paint(pic,[[c,m.eye_y+0.067*h,0.0,0.13*h],[c,m.eye_y+0.105*h,0.0,0.136*h]])
+    if skin[0]<skin[1]+14 || skin[1]<skin[2]+5 || npc_band_distance(paint,skin)<135.0 {return false}
+    let tone=math.Vec3.new(paint[0].to_f32(),paint[1].to_f32(),paint[2].to_f32())
+    if npc_temple(pic,m,-1.0,tone)<0.73 || npc_temple(pic,m,1.0,tone)<0.73 {return false}
+    let face:Vec<Vec<f32>>=[]
+    let w=suit_bound(m.eye_dx*2.21,h*0.282,h*0.342)
+    for v in [[-0.398f32,0.25,0.115],[-0.305,0.781,0.155],[-0.165,0.96,0.168],
+        [0.0,1.0,0.184],[0.112,0.968,0.209],[0.222,0.779,0.225],[0.296,0.464,0.225],[0.331,0.162,0.216]] {
+        face.push(suit_row(m.eye_y+h*v[0],c,h*v[2],w*v[1],w*v[1]*1.095))
+    }
+    d.parts.push(Piece {name:"Head face 0",kind:"contour",paint:skin.clone(),rows:move face})
+    let cap:Vec<Vec<f32>>=[]
+    for r in rows {
+        let t=(r.y-m.top)/h
+        if t>0.926 {break}
+        let width=(r.r-r.l)*0.5
+        let f=suit_bound((t-0.25)*2.6,0.0,1.0)
+        let depth=std.num.min(width,0.378*h)*(1.0-0.23*f)
+        cap.push(suit_row(r.y,(r.r+r.l)*0.5,h*(0.062-0.115*f),width*(1.0-0.115*f),depth))
+    }
+    let rear=cap.clone()
+    // Hide the end of the common volume under the separate locks. Pull
+    // its bottom towards the nape without shrinking the guides below.
+    for v in mut cap {
+        let t=(v[1]-m.top)/h
+        let q=suit_bound((t-0.655)/0.245,0.0,1.0)
+        v[3]*=1.0-0.81*q*q
+        v[4]*=1.0-0.78*q*q
+        v[1]-=h*0.060*q*q
+    }
+    d.parts.push(Piece {name:"Head hair bob",kind:"contour",paint:paint.clone(),rows:move cap})
+    d.parts.push(Piece {name:"Head neck",kind:"contour",paint:skin.clone(),rows:[
+        [c,m.eye_y+0.16*h,0.08*h,0.118*h,0.175*h],[c,m.chin,0.0,h*0.091,h*0.119]]})
+    for side in ["L","R"] {
+        let s=if side=="L" {1.0f32} else {-1.0f32}
+        d.parts.push(Piece {name:"Head ear $side",kind:"oval",paint:skin.clone(),rows:[
+            [c+s*w,m.eye_y+h*0.104,h*0.178,h*0.097,h*0.093,h*0.069]]})
+        for i in 0..3 {
+            let a=i.to_f32()
+            let strand:Vec<Vec<f32>>=[]
+            for v in rear {
+                let t=(v[1]-m.top)/h
+                if t<0.119 || t>0.904-0.035*a {continue}
+                let f=std.f32.sin(3.14*(t-0.118)/(0.80-0.035*a))
+                let x=v[0]+s*v[3]*(0.62+0.147*a+0.064*f)
+                let z=v[2]+v[4]*(0.69-0.286*a)
+                let r=h*(0.012+0.094*f+0.031*suit_bound((t-0.55)*4.0,0.0,1.0))
+                strand.push(suit_row(v[1],x,z,r,1.23*r))
+            }
+            if strand.len()<4 {continue}
+            let last=strand[strand.len()-1].clone()
+            strand.push(suit_row(last[1]+0.026*h,last[0]-s*h*0.047,last[2]+h*0.012,0.009*h,0.012*h))
+            d.parts.push(Piece {name:"Head hair sweep $side $i",kind:"contour",paint:paint.clone(),rows:move strand})
+        }
+    }
+    for i in 0..7 {
+        let u=(i.to_f32()-3.0)*0.276
+        let ridge:Vec<Vec<f32>>=[]
+        for v in rear {
+            let t=(v[1]-m.top)/h
+            if t>0.884-0.041*u.abs() {break}
+            let arc=std.f32.sin(3.34*t)
+            let x=u*(0.77+0.18*arc)
+            let f=suit_bound((t-0.61)*4.5,0.0,1.0)
+            let z=v[2]-v[4]*(0.93-0.31*f)*(1.0-x*x).sqrt()
+            ridge.push(suit_row(v[1],v[0]+x*v[3],z,v[3]*0.184*arc+h*0.064*f,h*(0.065*arc+0.104*f)))
+        }
+        if ridge.len()<3 {continue}
+        let last=ridge[ridge.len()-1].clone()
+        let length=h*(0.056+0.026*(i%2).to_f32()-0.016*u.abs())
+        ridge.push(suit_row(last[1]+0.57*length,last[0]-h*u*0.022,last[2]+h*0.024,h*0.056,h*0.065))
+        ridge.push(suit_row(last[1]+length,last[0]-h*u*0.065,last[2]+h*0.047,h*0.008,h*0.013))
+        d.parts.push(Piece {name:"Head hair ridge $i",kind:"contour",paint:paint.clone(),rows:move ridge})
+    }
+    suit_hair_pin(mut d,pic,m)
+    true
+}
+
 // Fit a rounded cranial mass, then trace paired protrusions independently.
 // Sudden bilateral changes indicate separate appendages or a rigid housing.
 priv fn suit_head(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>,blend:f32) {
     let c=m.cx
     let hh=m.chin-m.top
     let h=m.bottom-m.top
+    if hh>36.0 && suit_monitor(mut d,pic,m,rows) {return}
+    if hh>36.0 && suit_kerchief(mut d,pic,m,rows) {return}
+    if hh>36.0 && suit_bob(mut d,pic,m,rows) {return}
     let jump=0.0f32
     let level=0.0f32
     let below=0.0f32
@@ -35,6 +516,7 @@ priv fn suit_head(mut d:Recipe,pic:image.Image,m:NpcMap,rows:Vec<Section>,blend:
     if wide {outer=hh*0.495}
     if pinnae {outer=std.num.min(outer,hh*0.565)}
     let brim=(!rigid && !pinnae && !wide && lower>0.635*hh && jump<hh*0.105 && m.crown_end>m.top+hh*0.23 && m.crown_end<m.eye_y-0.15*hh && m.crown_end<m.top+hh*0.46)
+    if brim && m.eye_y>m.top+hh*0.65 && suit_canopy(mut d,pic,m,rows,lower) {return}
     let cap_band=jump>0.12*hh && level>=0.38 && !rigid && !wide
     let head:Vec<Vec<f32>>=[]
     let crest:Vec<Vec<f32>>=[]

@@ -206,9 +206,13 @@ pub fn npc_rig(s:Scene) -> RigSpec {
         let j=labels[i]
         let side=if j==11 || (j<10 && j%2==0) {".L"} else {".R"}
         if j==0 && n.starts_with("Body rigid ") {rule(mut r,n,["Spine"],"rigid",1.0)}
+        else if j==0 && (n=="Body torso 0" || n.starts_with("Body dart") || n.starts_with("Body ribbon") || n=="Body knot" || n=="Body piping") {
+            // Match all sewn elements and keep the waist shape under twist.
+            rule(mut r,n,["Spine"],"rigid",1.0)
+        }
         else if j==0 {rule(mut r,n,["Hips","Spine","Chest"],"bones",(hip-shoulder)*0.23)}
         else if j==1 {rule(mut r,n,["Head"],"rigid",1.0)}
-        else if j<4 {rule(mut r,n,["UpperArm$side","Forearm$side","Hand$side"],"bones",0.038*h)}
+        else if j<4 {rule(mut r,n,["UpperArm$side","Forearm$side","Hand$side"],"bones",std.num.min(0.038*h,(hip-shoulder)*0.081))}
         else if j<6 {rule(mut r,n,["Hand$side"],"rigid",1.0)}
         else if j<8 {rule(mut r,n,["Thigh$side","Shin$side","Foot$side"],"bones",(ankle-hip)*0.17)}
         else if j<10 {rule(mut r,n,["Foot$side"],"rigid",1.0)}
@@ -269,4 +273,3 @@ test "NPC spatial fallback produces a bind rule even for an unknown part" {
     assert r.skin[0][0].ids[0]==(joint_index(r,"Head") ?? 0)
     assert r.skin[2][0].ids[0]==(joint_index(r,"Thigh.R") ?? 0)
 }
-

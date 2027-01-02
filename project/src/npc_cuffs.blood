@@ -1,0 +1,72 @@
+namespace bloodmodel
+
+// Build a rolled trim around the local forearm tangent. Its near and
+// far edges share the same angle as the illustrated sleeve opening.
+priv fn npc_roll(mut d:Recipe,p:Piece,level:f32,radius:f32,dye:Vec<u32>,studs:bool,tag:str) {
+    let v=shoe_at(p.rows,level)
+    let above=shoe_at(p.rows,level-v[3])
+    let below=shoe_at(p.rows,level+v[3])
+    let slope=suit_bound((below[0]-above[0])/std.num.max(1.0,below[1]-above[1]),-0.85,0.85)
+    let cs=1.0/(1.0+slope*slope).sqrt()
+    let sn=slope*cs
+    let label=p.name
+    let rows:Vec<Vec<f32>>=[]
+    for t in [-1.0f32,-0.93,-0.74,-0.49,0.49,0.74,0.93,1.0] {
+        let f=if t.abs()>0.98 {0.982f32} else if t.abs()>0.86 {1.044f32} else {1.076f32}
+        let ring:Vec<f32>=[]
+        for j in 0..36 {
+            let (s,c)=std.f32.sin_cos(j.to_f32()*std.f32.TAU/36.0)
+            let x=c*v[3]*cs*f
+            let y=level-x*sn+cs*t*radius
+            if tag=="wrist" || tag=="band" {
+                // Re-evaluate the taper at each point of the tilted ring.
+                // A fixed cylinder clips on the inside of a bent wrist.
+                let section=shoe_at(p.rows,y)
+                ring.push(section[0]+c*section[3]*f)
+                ring.push(y)
+                ring.push(section[2]+s*section[4]*f)
+            } else {
+                ring.push(v[0]+x*cs+sn*t*radius)
+                ring.push(y)
+                ring.push(v[2]+v[4]*s*f)
+            }
+        }
+        rows.push(move ring)
+    }
+    d.parts.push(Piece {name:"$label $tag binding",kind:"rings",paint:dye.clone(),rows:move rows})
+    if studs {
+        for j in 0..8 {
+            let (s,c)=std.f32.sin_cos((j.to_f32()+0.5)*std.f32.TAU/8.0)
+            let x=c*v[3]*cs*1.078
+            let r=radius*0.249
+            d.parts.push(Piece {name:"$label rivet $j binding",kind:"oval",paint:[227,171,88],rows:[[v[0]+x*cs,level-x*sn,v[2]+v[4]*s*1.076,r,r,r]]})
+        }
+    }
+}
+
+priv fn npc_forearm(mut d:Recipe,pic:image.Image,p:Piece,h:f32,leather:bool) {
+    let bottom=p.rows[p.rows.len()-1][1]
+    let center=bottom-0.102*h
+    let best=0.0f32
+    let width=if leather {0.034f32} else {0.018f32}
+    for i in 0..=27 {
+        let y=bottom-h*(0.059+0.003*i.to_f32())
+        let v=shoe_at(p.rows,y)
+        let score=0.0f32
+        for side in [-0.28f32,0.0,0.28] {
+            for dy in [-0.64f32,0.0,0.64] {
+                let light=face_value(pic,v[0]+side*v[3],y+h*width*dy)
+                score+=suit_bound(165.0-light,0.0,100.0)
+            }
+        }
+        if score>best {center=y;best=score}
+    }
+    if best<200.0 {return}
+    if leather {
+        npc_roll(mut d,p,center,width*h,[91,53,39],true,"bracer")
+        npc_roll(mut d,p,center-h*0.099,h*0.018,[248,219,185],false,"turnup")
+    } else {
+        npc_roll(mut d,p,center,width*h,[80,94,124],false,"band")
+        npc_roll(mut d,p,bottom-h*0.053,h*0.010,[80,94,124],false,"wrist")
+    }
+}

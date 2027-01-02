@@ -1,0 +1,308 @@
+namespace bloodmodel
+
+// Clamp hidden armpit widths against the first uncontaminated row.
+// Round the shoulder cap into the torso and round off the heel of the hip.
+priv fn npc_socket(mut d:Recipe,m:NpcMap) {
+    let h=m.bottom-m.top
+    let span=m.gap_y-m.chin
+    let robot=false
+    for p in d.parts {
+        if p.name=="Head housing" {robot=true}
+    }
+    for p in mut d.parts {
+        if p.kind!="contour" || p.rows.len()<5 {continue}
+        if p.name=="Body torso 0" {
+            let n=p.rows.len()
+            let r=p.rows[n*3/5][3]
+            let w=suit_bound(r*0.82,h*0.079,h*0.147)
+            for i in 0..n {
+                let v=p.rows[i].clone()
+                let t=(v[1]-m.chin)/span
+                let envelope=if span>h*0.51 {r*1.08} else {w*(0.95+0.39*t)}
+                if t<0.58 {
+                    p.rows[i][3]=std.num.min(envelope,v[3])
+                    p.rows[i][4]=std.num.min(p.rows[i][3]*0.94,v[4])
+                }
+                if t>0.76 && !robot {
+                    let f=suit_bound((t-0.76)/0.24,0.0,1.0)
+                    p.rows[i][3]*=1.0-0.21*f*f
+                    p.rows[i][4]*=1.0-0.37*f*f
+                }
+            }
+        }
+        if p.name.starts_with("Arm") {
+            let sign=if p.name.starts_with("ArmR") {-1.0f32} else {1.0f32}
+            let rows:Vec<Vec<f32>>=[]
+            let a=p.rows[0].clone()
+            let b=p.rows[2].clone()
+            let x=(b[0]+a[0])*0.5-sign*h*0.010
+            let top=a[1]-std.num.min(h*0.027,b[3]*0.54)
+            for k in 0..5 {
+                let t=k.to_f32()/5.0
+                let f=std.num.max(0.045,1.0-(1.0-t)*(1.0-t)).sqrt()
+                rows.push(suit_row(top+(a[1]-top)*t,x,a[2],b[3]*f,b[4]*f))
+            }
+            for index in 0..p.rows.len() {
+                let v=p.rows[index].clone()
+                let t=suit_bound((v[1]-a[1])/(h*0.044),0.0,1.0)
+                let r=v.clone()
+                r[0]=x+(v[0]-x)*t
+                r[3]=b[3]+(v[3]-b[3])*t
+                r[4]=b[4]+(v[4]-b[4])*t
+                rows.push(move r)
+            }
+            p.rows=move rows
+        }
+        if p.name.starts_with("Leg") {
+            let v=p.rows[2].clone()
+            let rows:Vec<Vec<f32>>=[]
+            let top=p.rows[0][1]-h*0.046
+            for i in 0..7 {
+                let t=i.to_f32()/7.0
+                let f=std.num.max(0.04,t*(2.0-t)).sqrt()
+                rows.push(suit_row(top+t*(v[1]-top),v[0],v[2],v[3]*f,v[4]*f))
+            }
+            for i in 2..p.rows.len() {rows.push(p.rows[i].clone())}
+            p.rows=move rows
+        }
+    }
+}
+
+// Follow the fitted profile to sew a narrow overlapping raised band.
+priv fn npc_binding(mut d:Recipe,label:str,rows:Vec<Vec<f32>>,mid:u64,paint:Vec<u32>,width:f32) {
+    if mid<1 || mid+1>=rows.len() {return}
+    let v=rows[mid]
+    let shape:Vec<Vec<f32>>=[]
+    for u in [-1.0f32,-0.86,-0.51,0.51,0.86,1.0] {
+        let k=if u<0.0 {mid-1} else {mid+1}
+        let other=rows[k]
+        let t=width*u.abs()/std.num.max(1.0,(other[1]-v[1]).abs())
+        let x=v[0]+t*(other[0]-v[0])
+        let f=if u.abs()>0.95 {0.99f32} else if u.abs()>0.8 {1.045f32} else {1.077f32}
+        shape.push(suit_row(v[1]+width*u,x,v[2],(v[3]+t*(other[3]-v[3]))*f,(v[4]+t*(other[4]-v[4]))*f))
+    }
+    d.parts.push(Piece {name:label.clone(),kind:"contour",paint:paint.clone(),rows:move shape})
+}
+
+priv fn body_tone(d:Recipe)->Vec<u32> {
+    for p in d.parts {if p.name=="Body torso 0" {return p.paint.clone()}}
+    [0,0,0]
+}
+
+priv fn npc_layer(mut d:Recipe,pic:image.Image,m:NpcMap,body:Vec<Vec<f32>>,dye:Vec<u32>,skirt:bool) {
+    let h=m.bottom-m.top
+    let n=body.len()
+    let leafy=false
+    let beard=false
+    let tie=false
+    for p in d.parts {
+        if p.name=="Head hair beard" {beard=true}
+        if p.name.starts_with("Head leaf") {leafy=true}
+        if p.name.starts_with("Head hoop") {tie=true}
+    }
+    let short=skirt && m.gap_y-m.chin<h*0.39
+    if tie && !skirt {
+        // A contrasting outer vest continues around the back behind
+        // the sash. Sample the two panels away from the central shirt.
+        let vest:Vec<Vec<f32>>=[]
+        let sample:Vec<Vec<f32>>=[]
+        for i in n/9..(n*58/100) {
+            let v=body[i]
+            let f=if i==n/9 {0.95f32} else {1.035f32}
+            vest.push(suit_row(v[1],v[0],v[2]-0.13*v[4],f*v[3],0.94*v[4]))
+            for sign in [-1.0f32,1.0] {
+                sample.push(suit_row(v[1],v[0]+sign*v[3]*0.54,0.0,0.16*v[3],1.0))
+            }
+        }
+        let color=section_paint(pic,sample)
+        if npc_band_distance(color,dye)<75.0 || npc_band_distance(color,body_tone(d))>75.0 {
+            d.parts.push(Piece {name:"Body rigid vest",kind:"contour",paint:move color,rows:move vest})
+            let collar:Vec<Vec<f32>>=[]
+            let neck=body[n/7]
+            for k in 0..25 {
+                let a=k.to_f32()/24.0*3.14159265
+                collar.push([neck[0]+neck[3]*std.f32.cos(a),neck[1]-0.013*h*std.f32.sin(a),neck[2]-neck[4]*std.f32.sin(a),h*0.013])
+            }
+            d.parts.push(Piece {name:"Body rigid collar",kind:"sweep",paint:[245,212,171],rows:move collar})
+            // Follow a hanging sash end down the outside of the hip.
+            let anchor=body[n*55/100]
+            for sign in [-1.0f32,1.0] {
+                let tail:Vec<Vec<f32>>=[]
+                for i in n*55/100..n {
+                    let v=body[i]
+                    let u=(i.to_f32()/n.to_f32()-0.55)/0.45
+                    let x=anchor[0]+sign*anchor[3]*(0.58+u*0.43)
+                    if x<0.0 || x>=pic.w.to_f32() {continue}
+                    let rgb=channels(swatch(pic,x.to_u64(),v[1].to_u64()))
+                    if rgb.x<117.0 || rgb.x<rgb.y*1.55 || rgb.x<rgb.z*1.55 {continue}
+                    let f=suit_bound((1.0-u)*4.0,0.09,1.0)
+                    let ratio=(x-v[0])/v[3]
+                    let z=v[2]+v[4]*std.num.max(0.28,1.0-ratio*ratio).sqrt()
+                    tail.push(suit_row(v[1],x,z+h*0.004,h*0.033*f,h*0.017))
+                }
+                if tail.len()>=n/4 {
+                    // Fold over the knot and keep the diagonal point in
+                    // front of the trouser leg through its entire length.
+                    let fold:Vec<Vec<f32>>=[]
+                    let origin=tail[0].clone()
+                    for j in 0..tail.len() {
+                        let t=j.to_f32()/tail.len().to_f32()
+                        tail[j][2]=std.num.max(tail[j][2],h*(0.078+0.020*t))
+                        tail[j][3]=h*0.031*(1.0-0.12*t)
+                        if t<0.68 {
+                            fold.push(suit_row(tail[j][1],origin[0]+sign*h*(0.028+0.027*t),h*(0.069+0.022*t),h*(0.023-0.007*t),h*0.009))
+                        }
+                    }
+                    if fold.len()>=3 {
+                        let tip=fold[fold.len()-1].clone()
+                        fold.push(suit_row(tip[1]+h*0.023,tip[0]+sign*h*0.009,tip[2],h*0.003,h*0.004))
+                        let shadow=section_paint(pic,tail)
+                        for v in mut shadow {v=v*80/100}
+                        d.parts.push(Piece {name:"Body rigid fold binding",kind:"contour",paint:move shadow,rows:move fold})
+                    }
+                    let last=tail[tail.len()-1].clone()
+                    for j in 1..=7 {
+                        let u=j.to_f32()/7.0
+                        tail.push(suit_row(last[1]+h*0.048*u,last[0]-sign*h*0.026*u,last[2]+0.006*h*u,h*(0.028-0.026*u),h*(0.016-0.012*u)))
+                    }
+                    d.parts.push(Piece {name:"Body rigid sash end",kind:"contour",paint:section_paint(pic,tail),rows:move tail})
+                    break
+                }
+            }
+        }
+    }
+    if leafy {
+        let count=d.parts.len()
+        for i in 0..count {
+            let p=d.parts[i].clone()
+            if p.name!="LegR shin 0" && p.name!="LegL shin 0" {continue}
+            let side=if p.name.starts_with("LegR") {"R"} else {"L"}
+            let mut_rows:Vec<Vec<f32>>=[]
+            let mut_samples:Vec<Vec<f32>>=[]
+            for v in p.rows {
+                let t=(v[1]-m.gap_y)/h
+                if t>0.052 {break}
+                let f=1.10+0.06*std.f32.cos(t*35.0)
+                mut_rows.push(suit_row(v[1],v[0],v[2],v[3]*f,v[4]*f))
+                if t>=0.0 && t<0.035 {mut_samples.push(v.clone())}
+            }
+            if mut_rows.len()<4 || mut_samples.is_empty() {continue}
+            let rgb=section_paint(pic,mut_samples)
+            let k=mut_rows.len()-2
+            npc_binding(mut d,"Leg$side breeches seam",mut_rows,k,rgb,h*0.009)
+            d.parts.push(Piece {name:"Leg$side breeches",kind:"contour",paint:move rgb,rows:move mut_rows})
+        }
+    }
+    if short {
+        let v=body[n*43/100]
+        let x=v[0]
+        let y=v[1]-h*0.003
+        let z=v[2]+v[4]*1.10
+        let shade:Vec<u32>=[]
+        for value in dye {shade.push(value*68/100)}
+        for j in 0..2 {
+            let s=if j==0 {-1.0f32} else {1.0f32}
+            let path:Vec<Vec<f32>>=[]
+            for i in 0..17 {
+                let a=i.to_f32()*0.392699
+                path.push([x+h*0.023*s*(1.0-std.f32.cos(a)),y+h*0.020*std.f32.sin(a),z+0.005*h,h*0.008])
+            }
+            d.parts.push(Piece {name:"Body rigid ruffle bow $j",kind:"sweep",paint:shade.clone(),rows:move path})
+            d.parts.push(Piece {name:"Body rigid ruffle tail $j",kind:"sweep",paint:shade.clone(),rows:[
+                [x,y,z,0.009*h],[x+s*h*0.013,y+h*0.021,z+h*0.018,h*0.009],[x+s*h*0.024,y+h*0.043,z+h*0.031,h*0.005]]})
+        }
+        d.parts.push(Piece {name:"Body rigid ruffle knot",kind:"oval",paint:dye.clone(),rows:[[x,y,z+0.008*h,h*0.016,h*0.015,h*0.012]]})
+    }
+    if short || leafy {
+        let layers=if leafy {1u64} else {2u64}
+        for l in 0..layers {
+            let rings:Vec<Vec<f32>>=[]
+            for j in 0..=12 {
+                let t=j.to_f32()/12.0
+                let idx=n*4/10+((n*46/100).to_f32()*t).to_u64()
+                let v=body[idx]
+                let ring:Vec<f32>=[]
+                for k in 0..96 {
+                    let a=6.283185*k.to_f32()/96.0
+                    let folds=if leafy {8.0f32} else {12.0f32}
+                    let wave=(1.0+std.f32.cos(folds*(a-1.5708)))*0.5
+                    let relief=if short {0.118*wave*std.f32.sin(t*2.55)} else {0.0f32}
+                    let f=1.0+relief+t*(0.095+wave*0.061+0.031*l.to_f32())-(if leafy {t*t*(1.0-wave)*0.202} else {0.0f32})
+                    let y=v[1]+t*h*((if leafy {0.042f32} else {0.024f32})*wave-0.033*l.to_f32()-(if leafy {0.021f32} else {0.0f32}))
+                    ring.push(v[0]+f*v[3]*std.f32.cos(a))
+                    ring.push(y)
+                    ring.push(v[2]+f*v[4]*std.f32.sin(a))
+                }
+                rings.push(move ring)
+            }
+            let paint=dye.clone()
+            if l==0 && short {for c in mut paint {c=(c+255*2)/3}}
+            if short {
+                let edge:Vec<Vec<f32>>=[]
+                let outer=rings[rings.len()-1]
+                for k in 0..=96 {
+                    let index=(k%96)*3
+                    edge.push([outer[index],outer[index+1],outer[index+2],h*0.0028])
+                }
+                d.parts.push(Piece {name:"Body rigid ruffle piping $l",kind:"sweep",paint:[48,157,151],rows:move edge})
+                if l==1 {
+                    for j in 0..12 {
+                        let path:Vec<Vec<f32>>=[]
+                        for i in 1..12 {
+                            let v=rings[i]
+                            let index=j*24
+                            path.push([v[index],v[index+1],v[index+2],h*0.0026])
+                        }
+                        d.parts.push(Piece {name:"Body rigid ruffle pleat $j",kind:"sweep",paint:[47,172,168],rows:move path})
+                    }
+                }
+            }
+            let tag=if short {"ruffle"} else {"flounce"}
+            d.parts.push(Piece {name:"Body rigid $tag $l",kind:"rings",paint:move paint,rows:move rings})
+        }
+    }
+    let mid=if leafy {n*45/100} else if skirt {n/3} else {n*55/100}
+    let mut_dark:Vec<Vec<f32>>=[]
+    for k in (mid-1)..(mid+2) {
+        let v=body[k]
+        mut_dark.push(suit_row(v[1],v[0],0.0,v[3]*0.81,1.0))
+    }
+    let belt=section_paint(pic,mut_dark)
+    if leafy || tie {
+        npc_binding(mut d,"Body rigid waistband",body,mid,belt,h*0.021)
+    }
+    let count=d.parts.len()
+    for j in 0..count {
+        let p=d.parts[j].clone()
+        if p.kind!="contour" || p.rows.len()<11 {continue}
+        let leg=p.name.starts_with("Leg")
+        if !leg && !p.name.starts_with("Arm") {continue}
+        // A light suit with contrasting joint patches gets separate
+        // fitted wrist and ankle seals plus domed knee guards.
+        if p.paint[0]>216 && p.paint[1]>211 && p.paint[2]>202 && dye[2]>193 && !skirt {
+            let k=if leg {p.rows.len()*84/100} else {p.rows.len()*73/100}
+            let label=p.name
+            if leg {npc_binding(mut d,"$label seal",p.rows,k,[78,91,120],h*0.014)} else {npc_forearm(mut d,pic,p,h,false)}
+            if leg {
+                let v=p.rows[p.rows.len()*56/100]
+                let r=v[3]
+                let color=section_paint(pic,[v.clone()])
+                if npc_band_distance(color,p.paint)>85.0 {
+                    d.parts.push(Piece {name:"$label guard",kind:"oval",paint:move color,rows:[[v[0],v[1],v[2]+v[4]*0.90,r*0.76,r*0.77,r*0.40]]})
+                }
+            }
+            continue
+        }
+        if beard && !leg {
+            npc_forearm(mut d,pic,p,h,true)
+            continue
+        }
+        let pos=if leg {p.rows.len()*2/3} else {p.rows.len()*3/4}
+        let v=p.rows[pos]
+        let cuff=section_paint(pic,[v.clone(),p.rows[pos+1].clone(),p.rows[pos-1].clone()])
+        if npc_band_distance(cuff,p.paint)>88.0 || cuff[2]>cuff[0]+12 {
+            let label=p.name
+            npc_binding(mut d,"$label cuff",p.rows,pos,cuff,h*0.013)
+        }
+    }
+}

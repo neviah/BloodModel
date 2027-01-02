@@ -1,0 +1,219 @@
+namespace bloodmodel
+
+// All heights and radii remain in the source grid. Interpolate only
+// between measured rows so a binding follows the slant of the ankle.
+priv fn shoe_at(rows:Vec<Vec<f32>>,y:f32)->Vec<f32> {
+    for j in 1..rows.len() {
+        let b=rows[j]
+        if y>b[1] {continue}
+        let a=rows[j-1]
+        let f=suit_bound((y-a[1])/(b[1]-a[1]),0.0,1.0)
+        let ring=a.clone()
+        for k in 0..5 {ring[k]+=(b[k]-a[k])*f}
+        return move ring
+    }
+    rows[rows.len()-1].clone()
+}
+
+priv fn shoe_ribbons(mut d:Recipe,side:str,rows:Vec<Vec<f32>>,dye:Vec<u32>,h:f32) {
+    let ankle=rows[rows.len()-1]
+    let r=std.num.min(ankle[3],0.037*h)
+    // Opposite inclined loops cross at front and back. Sink the band
+    // centres just into the shin, including around the tapered heel.
+    for k in 0..2 {
+        let sign=if k==0 {-1.0f32} else {1.0f32}
+        let path:Vec<Vec<f32>>=[]
+        for j in 0..=28 {
+            let a=6.2831853*j.to_f32()/28.0
+            let x=std.f32.cos(a)
+            let y=ankle[1]-r*(0.64+sign*x*0.60)
+            let v=shoe_at(rows,y)
+            let scale=if k==0 {0.971f32} else {1.015f32}
+            path.push([v[0]+v[3]*scale*x,y,v[2]+v[4]*scale*std.f32.sin(a),r*0.165])
+        }
+        d.parts.push(Piece {name:"Leg$side ankle ribbon $k",kind:"sweep",paint:dye.clone(),rows:move path})
+    }
+}
+
+priv fn shoe_fold(mut d:Recipe,side:str,rows:Vec<Vec<f32>>,dye:Vec<u32>,y:f32,width:f32) {
+    if rows[0][1]>=y-width || rows[rows.len()-1][1]<=y+width {return}
+    let shape:Vec<Vec<f32>>=[]
+    for t in [-1.0f32,-0.88,-0.64,0.52,0.84,0.94,1.0] {
+        let v=shoe_at(rows,y+width*t)
+        let flare=if t.abs()>0.96 {0.967f32} else if t>0.91 {1.042f32} else {1.092+0.052*t}
+        shape.push(suit_row(v[1],v[0],v[2],v[3]*flare,v[4]*flare))
+    }
+    d.parts.push(Piece {name:"Leg$side folded boot cuff",kind:"contour",paint:dye.clone(),rows:move shape})
+}
+
+priv fn shoe_paw(mut d:Recipe,id:u64,side:str,sign:f32,h:f32) {
+    let foot=d.parts[id].clone()
+    let rows=foot.rows
+    let top=rows[0]
+    let bottom=rows[rows.len()-1][1]
+    let height=bottom-top[1]
+    let mid=shoe_at(rows,top[1]+0.55*height)
+    let r=mid[3]
+    // Leave a round heel behind the toes. Embed the roots in the
+    // instep, curving the smaller outside toe slightly up off the floor.
+    for v in mut d.parts[id].rows {
+        let t=(v[1]-top[1])/height
+        v[2]-=r*0.04*t
+        v[4]*=1.0-0.02*t
+        v[3]*=1.0-0.04*t
+    }
+    for k in 0..3 {
+        let q=k.to_f32()-1.0
+        let x=mid[0]+sign*r*(0.085+0.57*q)
+        let floor=bottom-h*0.003*(q+1.0)
+        let radius=height*(0.327-q*0.025)
+        let toes:Vec<Vec<f32>>=[]
+        for j in 0..=12 {
+            let a=0.064+j.to_f32()*0.251
+            let u=std.f32.sin(a)
+            let y=floor-radius*(1.0+std.f32.cos(a))
+            toes.push(suit_row(y,x,mid[2]+mid[4]*(0.589-0.120*q*q),r*(0.384-0.025*q)*u,mid[4]*0.48*u))
+        }
+        d.parts.push(Piece {name:"Foot$side toe $k",kind:"contour",paint:foot.paint.clone(),rows:move toes})
+    }
+}
+
+priv fn shoe_bottom(mut d:Recipe,id:u64,side:str,dye:Vec<u32>,flat:bool,soft:bool) {
+    let p=d.parts[id].clone()
+    let first=p.rows[0].clone()
+    let floor=p.rows[p.rows.len()-1][1]
+    let height=floor-first[1]
+    let mid=shoe_at(p.rows,first[1]+height*0.62)
+    let thick=height*(if soft {0.105f32} else if flat {0.246f32} else {0.167f32})
+    let seam=floor-thick
+    let boot:Vec<Vec<f32>>=[]
+    // Turn the upper edge back under the ankle. The two caps must
+    // not share a plane when the foot pivots relative to the shin.
+    boot.push(suit_row(first[1]-height*0.16,first[0],first[2],first[3]*0.62,first[4]*0.62))
+    boot.push(suit_row(first[1]-height*0.046,first[0],first[2],first[3]*0.94,first[4]*0.94))
+    let radius=mid[3]
+    let z=mid[2]+0.17*radius
+    let depth=mid[4]+0.075*radius
+    let x=mid[0]
+    for u in [0.0f32,0.14,0.32,0.5,0.66,0.8,0.91,1.0] {
+        let y=first[1]+u*(seam-first[1])
+        let f=u*u*(3.0-2.0*u)
+        let w=first[3]+(radius-first[3])*f
+        let round=std.num.max(0.0,(u-0.68)/0.32)
+        let taper=if soft {1.0-0.26*round*round} else {1.0-0.018*round*round}
+        boot.push(suit_row(y,first[0]+(x-first[0])*f,first[2]+(z-first[2])*f,w*taper,(first[4]+(depth-first[4])*f)*taper))
+    }
+    let edge=boot[boot.len()-1].clone()
+    boot.push(suit_row(seam+thick*0.45,x,z,edge[3]*0.86,edge[4]*0.86))
+    let sole:Vec<Vec<f32>>=[]
+    for u in [-0.19f32,-0.06,0.09,0.29,0.71,0.91,1.0] {
+        let scale=if u< -0.1 {0.93f32} else if u<0.0 {1.0f32} else if u<0.8 {1.042f32} else if u<1.0 {1.02f32} else {0.938f32}
+        sole.push(suit_row(seam+thick*u,x,z,edge[3]*scale,edge[4]*scale))
+    }
+    d.parts[id].rows=move boot
+    d.parts.push(Piece {name:"Foot$side sole",kind:"contour",paint:dye.clone(),rows:move sole})
+}
+
+priv fn npc_shoes(mut d:Recipe,pic:image.Image,m:NpcMap) {
+    let h=m.bottom-m.top
+    if h<90.0 || m.bottom-m.gap_y<0.145*h {return}
+    for p in d.parts {
+        if p.name=="Head housing" || p.name=="LegR guard" || p.name.starts_with("FootR toe") {return}
+    }
+    for side in ["R","L"] {
+        let n=d.parts.len()
+        let shoe=n
+        let shin=n
+        let seal=n
+        for i in 0..n {
+            let p=d.parts[i]
+            if p.name=="Foot$side boot" {shoe=i}
+            if p.name=="Leg$side shin 0" {shin=i}
+            if p.name=="Leg$side shin 0 seal" {seal=i}
+        }
+        if shoe==n || shin==n {continue}
+        let leg=d.parts[shin].clone()
+        let foot=d.parts[shoe].clone()
+        if foot.kind!="contour" || leg.kind!="contour" || foot.rows.len()<5 || leg.rows.len()<6 ||
+            foot.paint.len()<3 || leg.paint.len()<3 {continue}
+        let v=foot.rows[0]
+        let last=foot.rows[foot.rows.len()-1]
+        if last[1]-v[1]<0.04*h || (leg.rows[leg.rows.len()-1][1]-v[1]).abs()>h*0.015 {continue}
+        let paint=foot.paint.clone()
+        let sign=if side=="R" {-1.0f32} else {1.0f32}
+        let light=paint[0]>193 && paint[1]>193 && paint[2]>180 && leg.paint[2]>166
+        let slipper=paint[1]>paint[0]+55 && paint[2]>paint[0]+45 && leg.paint[0]>205
+        let paw=paint[0]>180 && paint[1]>paint[2]+36 && paint[0]>paint[1]+36 && leg.paint[1]>leg.paint[0]+41
+        let leather=paint[0]<145 && paint[0]>paint[2]+19 && leg.paint[0]<154 && leg.paint[1]>34
+        if paw {
+            shoe_paw(mut d,shoe,side,sign,h)
+            // Detect circular brass fasteners on contrasting straps.
+            let sx=0.0f32
+            let sy=0.0f32
+            let count=0.0f32
+            for j in 0..55 {
+                for k in 0..52 {
+                    let x=m.cx+sign*h*(0.045+0.002*k.to_f32())
+                    let y=m.chin+h*(0.033+0.002*j.to_f32())
+                    let rgb=channels(relief_pixel(pic,x,y))
+                    if rgb.x>221.0 && rgb.y>158.0 && rgb.y<238.0 && rgb.z<110.0 {
+                        sx+=x
+                        sy+=y
+                        count+=1.0
+                    }
+                }
+            }
+            if count>93.0 {
+                let x=sx/count
+                let y=sy/count
+                let z=0.0f32
+                for p in d.parts {
+                    if p.name=="Body torso 0" || p.name.starts_with("Arm") {
+                        if p.kind=="contour" {z=std.num.max(z,profile_relief_depth(p,[],x,y))}
+                    }
+                }
+                let r=h*0.022
+                if z>0.0 {
+                    d.parts.push(Piece {name:"Body rigid snap $side binding",kind:"oval",paint:[149,89,28],rows:[[x,y,z,r*1.13,r*1.13,r*0.75]]})
+                    d.parts.push(Piece {name:"Body rigid button $side binding",kind:"oval",paint:[254,196,53],rows:[[x,y,z+r*0.32,r,r,r*0.62]]})
+                }
+            }
+            let ankle:Vec<Vec<f32>>=[]
+            for v in leg.rows {
+                if v[1]<m.bottom-h*0.143 {continue}
+                ankle.push(suit_row(v[1],v[0],v[2],v[3]*1.047,v[4]*1.047))
+            }
+            if ankle.len()>=3 {
+                let last=ankle[ankle.len()-1].clone()
+                ankle.push(suit_row(last[1]+0.019*h,last[0],last[2],last[3]*0.79,last[4]*0.82))
+                d.parts.push(Piece {name:"Leg$side paw binding",kind:"contour",paint:paint.clone(),rows:move ankle})
+            }
+        } else if slipper {
+            shoe_ribbons(mut d,side,leg.rows,paint,h)
+            shoe_bottom(mut d,shoe,side,paint,false,true)
+        } else if light && seal<n {
+            let navy=d.parts[seal].paint.clone()
+            shoe_bottom(mut d,shoe,side,navy,true,false)
+        } else if leather {
+            let shaft=shoe_at(leg.rows,m.bottom-h*0.133)
+            let lip=shoe_at(leg.rows,m.bottom-h*0.201)
+            let folded=lip[3]>shaft[3]*1.37
+            let heavy=v[3]>0.077*h
+            if !folded && !heavy {continue}
+            if folded {shoe_fold(mut d,side,leg.rows,paint,m.bottom-0.204*h,0.036*h)}
+            let line=shoe_at(foot.rows,last[1]-0.011*h)
+            let sample=section_paint(pic,[line])
+            let dye=paint.clone()
+            if npc_band_distance(sample,paint)<95.0 {dye=sample.clone()}
+            for k in 0..3 {dye[k]=dye[k]*4/5}
+            shoe_bottom(mut d,shoe,side,dye,heavy,false)
+        }
+    }
+}
+
+test "fitted shoe bindings follow the ankle and stop at either endpoint" {
+    let rows:Vec<Vec<f32>>=[[30.0,60.0,0.0,10.0,8.0],[36.0,72.0,2.0,14.0,10.0]]
+    let mid=shoe_at(rows,66.0)
+    assert mid[0]==33.0 && mid[3]==12.0 && mid[4]==9.0
+    assert shoe_at(rows,55.0)[1]==60.0 && shoe_at(rows,88.0)[1]==72.0
+}

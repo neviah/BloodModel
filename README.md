@@ -1,5 +1,7 @@
 # BloodModel
 
+The current source includes [automatic illustrated NPC fitting](WAVE.md) with fitted facial features, hair, fingers, costume layers and rigged game exports. Build from source to use the latest changes.
+
 Try [Onyx, the armored centipede](CREATURES.md#onyx) in the development build. Walk on ridges, remove legs, split the chain, regrow heads and export three animation clips.
 
 The development build includes a [facial sculpt and close-up review guide](FACIAL.md) for the studio pilot.
